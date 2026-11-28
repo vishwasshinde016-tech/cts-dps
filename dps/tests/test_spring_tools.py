@@ -152,3 +152,67 @@ def test_covenant_library_uses_etag_and_keeps_cache_when_down():
     state["down"] = True
     items, fresh = tools.covenant_library()
     assert not fresh and [i["id"] for i in items] == ["C1"]
+
+
+def test_without_the_tool_route_the_library_comes_from_the_cts_covenant_list():
+    """CTS app as received (28 Nov 2026) has no /api/v1/dps-tools/covenant-library: DPS reads GET /api/v1/covenants,
+    page by page, and leaves out CP-scoped custom covenants and inactive ones."""
+    pages = {0: {"content": [{"id": "c1", "name": "Minimum DSCR", "conditionExpression": "DSCR >= 1.50",
+                               "referencedMeasures": ["DSCR"], "category": "FINANCIAL", "active": True},
+                              {"id": "c2", "name": "My CP only", "custom": True, "active": True,
+                               "referencedMeasures": ["X"]}], "last": False},
+             1: {"content": [{"id": "c3", "name": "Old", "active": False},
+                             {"id": "c4", "name": "Max leverage", "conditionExpression": "NET_LEVERAGE <= 3",
+                              "referencedMeasures": ["NET_LEVERAGE"], "active": True}], "last": True}}
+
+    def handler(req):
+        if req.url.path == "/api/v1/dps-tools/covenant-library":
+            return httpx.Response(404)
+        return httpx.Response(200, json=pages[int(req.url.params["page"])])
+
+    tools, seen = make(handler)
+    items, fresh = tools.covenant_library()
+    assert fresh and [i["id"] for i in items] == ["c1", "c4"]
+    assert items[0]["metricKeys"] == ["DSCR"] and items[0]["expression"] == "DSCR >= 1.50"
+    assert [r.url.params.get("page") for r in seen if r.url.path == "/api/v1/covenants"] == ["0", "1"]
+
+
+def test_a_cts_covenant_list_that_never_ends_stops_at_the_page_limit():
+    def handler(req):
+        if req.url.path == "/api/v1/dps-tools/covenant-library":
+            return httpx.Response(404)
+        return httpx.Response(200, json={"content": [], "last": False})
+
+    tools, seen = make(handler)
+    items, fresh = tools.covenant_library()
+    assert items == [] and len([r for r in seen if r.url.path == "/api/v1/covenants"]) == SpringTools.LIBRARY_MAX_PAGES
+
+
+def test_a_500_for_the_missing_tool_route_also_falls_back_to_the_covenant_list():
+    """The CTS app answers 500 INTERNAL_ERROR (not 404) for a route it does not have (trial, 28 Nov 2026)."""
+    def handler(req):
+        if req.url.path == "/api/v1/dps-tools/covenant-library":
+            return httpx.Response(500, json={"code": "INTERNAL_ERROR"})
+        return httpx.Response(200, json={"content": [{"id": "c1", "name": "Minimum DSCR", "active": True,
+                                                      "referencedMeasures": ["DSCR"]}], "last": True})
+
+    tools, _ = make(handler)
+    items, fresh = tools.covenant_library()
+    assert fresh and [i["id"] for i in items] == ["c1"]
+
+
+def test_when_cts_is_down_the_cached_library_is_kept():
+    state = {"up": True}
+
+    def handler(req):
+        if not state["up"]:
+            return httpx.Response(503)
+        if req.url.path == "/api/v1/dps-tools/covenant-library":
+            return httpx.Response(404)
+        return httpx.Response(200, json={"content": [{"id": "c1", "name": "X", "active": True}], "last": True})
+
+    tools, _ = make(handler)
+    assert tools.covenant_library()[0][0]["id"] == "c1"
+    state["up"] = False
+    items, fresh = tools.covenant_library()
+    assert not fresh and [i["id"] for i in items] == ["c1"]

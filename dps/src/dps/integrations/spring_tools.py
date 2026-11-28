@@ -236,12 +236,14 @@ class SpringTools:
         try:
             resp = self._call("GET", "/api/v1/dps-tools/covenant-library", headers=headers)
         except SpringUnavailable as exc:
-            log.warning("covenant library unavailable, using cached copy: %s", exc)
-            return list(self._library.items), False
+            # The CTS app answers 500 (not 404) for a route it does not have: try its covenant list; if CTS is really
+            # down that fails too and the cached copy is used.
+            log.warning("covenant library route failed (%s); trying the CTS covenant list", exc)
+            return self._library_from_covenants()
         if resp.status_code == 304:
             return list(self._library.items), True
-        if resp.status_code == 404:
-            return list(self._library.items), False
+        if resp.status_code == 404:  # the CTS app without the DPS tool route: its own covenant library API
+            return self._library_from_covenants()
         try:
             _refused(resp, "covenant library")
             body = resp.json()
@@ -253,3 +255,30 @@ class SpringTools:
                                       [i for i in items or [] if isinstance(i, dict) and i.get("id")
                                        and i.get("active", True) is not False])
         return list(self._library.items), True
+
+    LIBRARY_PAGE = 200
+    LIBRARY_MAX_PAGES = 50  # 10,000 covenants: far above a bank's library; a loop that never ends is impossible
+
+    def _library_from_covenants(self) -> tuple[list[dict], bool]:
+        """The library from CTS's own GET /api/v1/covenants (paged): id, name, referencedMeasures (the metric keys)
+        and conditionExpression. CP-scoped custom covenants are left out: they are no library entry for another CP."""
+        items: list[dict] = []
+        for page in range(self.LIBRARY_MAX_PAGES):
+            try:
+                resp = self._call("GET", f"/api/v1/covenants?active=true&size={self.LIBRARY_PAGE}&page={page}")
+                _refused(resp, "covenant list")
+                body = resp.json()
+            except (SpringUnavailable, ValueError) as exc:
+                log.warning("covenant list unavailable, using cached copy: %s", exc)
+                return list(self._library.items), False
+            for c in body.get("content") or [] if isinstance(body, dict) else []:
+                if not isinstance(c, dict) or not c.get("id") or c.get("active") is False or c.get("custom"):
+                    continue
+                items.append({"id": str(c["id"]), "name": c.get("name"), "aliases": [],
+                              "metricKeys": [k for k in c.get("referencedMeasures") or [] if isinstance(k, str)],
+                              "expression": c.get("conditionExpression"), "category": c.get("category"),
+                              "active": True})
+            if not isinstance(body, dict) or body.get("last", True):
+                break
+        self._library = _LibraryCache(None, None, items)
+        return list(items), True

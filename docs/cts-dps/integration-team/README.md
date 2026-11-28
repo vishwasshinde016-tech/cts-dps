@@ -1,5 +1,10 @@
 # CTS integration handoff
 
+**Start here: [the one API](one-api/README.md)** (28 Nov 2026). CTS sends every document with one call,
+`POST /dps/v1/documents`, and gets the finished output in one signed callback. The prompt for the CTS engineer's
+Copilot is [one-api/COPILOT-PROMPT.md](one-api/COPILOT-PROMPT.md). The material below describes the older
+job-by-job flow, still available for support.
+
 - [DPS API reference, 23 November 2026](DPS-API-reference-2026-11-23.pdf) includes current integration notes before the original reference. All 32 DPS paths and eight Spring paths in the current [DPS OpenAPI contract](../../../contracts/dps-jobs-api.yaml) and [Spring tools contract](../../../contracts/spring-tools.yaml) appear in the reference.
 - [N5 certificate version ID question](CTS-DPS%20Group%201%20N5%20-%20Certificate%20Version%20ID%20Confirmation.pdf) explains the ID flow, what CTS might need to change, and what to verify in UAT.
 

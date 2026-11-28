@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # G6 (Miro: "call the API to update the covenants"): when set, the leader worker also POSTs every event to this
     # path on the Spring app (core_base_url), in order, at least once. Empty: Spring pulls GET /dps/v1/events only.
     events_push_path: str = ""
+    # One API: the pushed body is signed with this secret (X-DPS-Signature, dps.callback); empty sends no signature.
+    events_push_secret: str = ""
+    # One API: a result larger than this travels as payload.resultUrl only (the event stays small).
+    events_push_max_result_kb: int = Field(default=512, ge=16, le=8192)
     scorer_dir: str | None = None
     events_push_batch: int = 50
     ingest_enabled: bool = True
@@ -119,6 +123,8 @@ class Settings(BaseSettings):
     queue_max_running_per_tenant: int = 10
     queue_max_running_per_batch: int = 6
     queue_max_queued_per_tenant: int = 1000
+    # One API: documents one person (X-User) may have waiting at once, so one bulk upload cannot fill the queue.
+    queue_max_queued_per_user: int = Field(default=50, ge=1, le=10000)
     batch_max_items: int = 500
     # Part of the "same input runs once" key and of the page-model cache. "auto" (default): computed at start-up from
     # the code, skill packs, taxonomy, parser libraries and model routes (dps/versioning.py; full review G13), so a
@@ -181,6 +187,13 @@ class Settings(BaseSettings):
     # is used only for the same pipeline version and for ai_cache_days, and older answers are purged daily.
     ai_cache: bool = False
     ai_cache_days: int = Field(default=30, ge=1)
+
+    @model_validator(mode="after")
+    def _signed_callbacks(self) -> Settings:
+        """One API: in production a callback to CTS is always signed (CTS authenticates DPS by the signature)."""
+        if self.env.lower() in ("prod", "production") and self.events_push_path and not self.events_push_secret:
+            raise ValueError("DPS_EVENTS_PUSH_SECRET is required when DPS_EVENTS_PUSH_PATH is set in production")
+        return self
 
     @model_validator(mode="after")
     def _resolve_pipeline(self) -> Settings:

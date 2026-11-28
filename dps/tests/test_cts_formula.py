@@ -94,7 +94,18 @@ def test_two_library_covenants_on_one_measure_are_resolved_by_name_or_left_to_a_
 def test_a_library_with_empty_lists_or_no_id_does_not_crash():
     index = app_formula.library_index([{"id": None, "name": "x"}, {"name": "no id"},
                                        {"id": "a", "name": "A", "aliases": None, "metricKeys": None}, "junk"])
-    assert list(index) == ["a"]
+    assert sorted(index) == ["a", "~a"]  # the exact key and its loose form
+
+
+def test_a_metric_read_with_connector_words_matches_the_app_code():
+    """Trial of 28 Nov 2026: the document's "Total Debt to EBITDA" is DEBT_TO_EBITDA in DPS, the bank app's library
+    has DEBT_EBITDA ("Total Debt to EBITDA Ceiling"); NET_DEBT_TO_EBITDA is another measure and does not match it."""
+    index = app_formula.library_index([{"id": "m-de", "name": "Total Debt to EBITDA Ceiling",
+                                        "metricKeys": ["DEBT_EBITDA"]}])
+    hit, _ = app_formula.match_library({"name": "Debt to EBITDA", "value": {"metric": "DEBT_TO_EBITDA"}}, index)
+    assert hit["id"] == "m-de"
+    miss, _ = app_formula.match_library({"name": "Leverage", "value": {"metric": "NET_DEBT_TO_EBITDA"}}, index)
+    assert miss is None
 
 
 # ---------- fixes 5 and 6: units

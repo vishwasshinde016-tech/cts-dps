@@ -98,10 +98,10 @@ def test_schemas_and_catalogues_are_valid():
     assert {e["type"] for e in events} == set(_schema("event")["properties"]["type"]["enum"])
 
 
-def test_openapi_lists_35_dps_endpoints_and_2_compatibility_ones():
+def test_openapi_lists_36_dps_endpoints_and_2_compatibility_ones():
     spec = openapi()
     operations = [(path, method) for path, item in spec["paths"].items() for method in item]
-    assert len([o for o in operations if not o[0].startswith("/api/")]) == 35
+    assert len([o for o in operations if not o[0].startswith("/api/")]) == 36  # 36th: POST /dps/v1/documents
     assert len([o for o in operations if o[0].startswith("/api/")]) == 2
     assert all("x-phase" in spec["paths"][p][m] for p, m in operations)
 
@@ -111,8 +111,10 @@ def test_every_error_code_the_api_returns_is_in_the_catalogue():
     codes = {e["code"] for e in yaml.safe_load((CONTRACTS / "catalogues" / "errors.yaml")
                                                .read_text(encoding="utf-8"))["errors"]}
     source = "".join((ROOT / "dps" / "src" / "dps" / name).read_text(encoding="utf-8")
-                     for name in ("api/jobs.py", "api/evidence.py", "api/review.py"))
-    used = set(re.findall(r'ApiError\(\d+, "([A-Z_]+)"', source)) | set(re.findall(r'"([A-Z_]+)", f?"Same', source))
+                     for name in ("api/jobs.py", "api/evidence.py", "api/review.py", "api/one_api.py",
+                                  "ingest/intake.py"))
+    used = set(re.findall(r'(?:ApiError|IntakeError)\(\d+, "([A-Z_]+)"', source)) \
+        | set(re.findall(r'"([A-Z_]+)", f?"Same', source))
     used.discard("DUPLICATE")  # a batch item outcome, not an error
     assert used <= codes, used - codes
 
@@ -315,7 +317,8 @@ def test_catalogue_endpoints(client):
     check_component("Capabilities", caps)
     assert {t["jobType"] for t in caps["jobTypes"] if t["available"]} == {
         "EXTRACT_AGREEMENT", "EXTRACT_STATEMENT", "ANALYZE", "EXTRACT_SANCTION", "EXTRACT_CERTIFICATE",
-        "EXTRACT_AMENDMENT", "DRAFT_COMMENTARY", "ONBOARD", "EXTRACT_WAIVER", "RECONCILE_SET", "AUTO"}
+        "EXTRACT_AMENDMENT", "DRAFT_COMMENTARY", "ONBOARD", "EXTRACT_WAIVER", "RECONCILE_SET", "AUTO",
+        "EXTRACT_STOCK_STATEMENT"}
 
 
 def test_health_and_queue_report(client, app):

@@ -353,6 +353,11 @@ def waiting_count(db: Session, tenant_id: str) -> int:
                      .where(Job.tenant_id == tenant_id, Job.status.in_(WAITING))) or 0
 
 
+def waiting_count_for_user(db: Session, tenant_id: str, user: str) -> int:
+    return db.scalar(select(func.count()).select_from(Job)
+                     .where(Job.tenant_id == tenant_id, Job.requested_by == user, Job.status.in_(WAITING))) or 0
+
+
 def queue_report(db: Session) -> list[dict]:
     """Depth and oldest wait per pool, status and priority (for ops and alerts)."""
     now = utcnow()

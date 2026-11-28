@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cts.local/dps/schemas/document-request.json",
+  "title": "dps.document-request/1.0",
+  "description": "The JSON part named 'request' of POST /dps/v1/documents (multipart/form-data; the other part, 'file', is the document). The one API for CTS: DPS stores the file, picks the job type from purpose and documentType, and sends the finished result once to the CTS callback. Headers: Authorization (service token), Idempotency-Key (required, one per user action), X-User (acting person, recorded only), X-Correlation-Id (optional).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "purpose",
+    "cpId",
+    "clientReference"
+  ],
+  "properties": {
+    "purpose": {
+      "type": "string",
+      "enum": [
+        "ONBOARDING",
+        "AMENDMENT",
+        "ASSESSMENT"
+      ],
+      "description": "The CTS flow the upload belongs to (architect Miro flows). It sets the job type when documentType is null and the queue priority."
+    },
+    "documentType": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "LOAN_AGREEMENT",
+        "SANCTION_LETTER",
+        "AMENDMENT",
+        "WAIVER_CONSENT",
+        "FINANCIAL_STATEMENT",
+        "COMPLIANCE_CERTIFICATE",
+        "STOCK_STATEMENT",
+        null
+      ],
+      "description": "Send it when CTS knows the type: DPS then skips classification (faster). Null: DPS classifies. A type that does not fit the purpose is refused (400 INVALID_INPUT)."
+    },
+    "cpId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "The credit proposal the document belongs to."
+    },
+    "obligorId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "borrowerId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "facilityIds": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "string",
+        "maxLength": 64
+      }
+    },
+    "asOfDate": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date",
+      "description": "ASSESSMENT: the period end the cycle expects; a document for another period is flagged PERIOD_MISMATCH."
+    },
+    "basis": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "STANDALONE",
+        "CONSOLIDATED",
+        null
+      ]
+    },
+    "cycleId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "legalEntity": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "expectedCurrency": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Z]{3}$"
+    },
+    "expectedUnits": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "UNITS",
+        "THOUSAND",
+        "LAKH",
+        "CRORE",
+        "MILLION",
+        "BILLION",
+        null
+      ]
+    },
+    "amendsVersionId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64,
+      "description": "AMENDMENT: the DPS documentVersionId of the agreement being amended (instead of baseCovenants)."
+    },
+    "baseCovenants": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "maxItems": 500,
+      "description": "AMENDMENT: the approved covenants in CTS that the change is compared with. Required for a waiver; an amendment needs it or amendsVersionId (400 BASE_REQUIRED).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "appliedCovenantId",
+          "name"
+        ],
+        "properties": {
+          "appliedCovenantId": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "metric": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          },
+          "operator": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              ">=",
+              ">",
+              "<=",
+              "<",
+              "=",
+              null
+            ]
+          },
+          "threshold": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 32
+          },
+          "expression": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000
+          },
+          "clause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 32
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "FINANCIAL",
+              "NON_FINANCIAL"
+            ]
+          }
+        }
+      }
+    },
+    "clientReference": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "CTS's own id for this upload; returned unchanged in the answer and in the callback."
+    }
+  }
+}

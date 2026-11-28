@@ -524,6 +524,8 @@ def _quote(doc: _Doc, start: int, end: int) -> tuple[str, int | None]:
     page, page_start = span
     line_start = max(page_start, doc.text.rfind("\n", 0, start) + 1)
     prev = max(page_start, doc.text.rfind("\n", 0, max(0, line_start - 1)) + 1)
+    if doc.text[prev:line_start].rstrip().endswith((".", ";")):
+        prev = line_start  # the line before ends its own sentence (a DOCX paragraph): it is another clause
     line_end = doc.text.find("\n", end)
     line_end = len(doc.text) if line_end == -1 else line_end
     quote = normalize_ws(doc.text[prev:line_end])
@@ -594,7 +596,7 @@ def _add(terms: list[Term], term: Term) -> bool:
 
 
 def _clause_name(heading: str, metric: str) -> str:
-    name = normalize_ws(re.split(r"[.(\u201c\"]", heading, maxsplit=1)[0])
+    name = normalize_ws(re.split(r"\.(?!\d)|[(\u201c\"]", heading, maxsplit=1)[0])  # "1.25" ends no sentence
     return name if _best_metric(name) == metric or metric == "MIN_EBITDA" else metric.replace("_", " ").title()
 
 

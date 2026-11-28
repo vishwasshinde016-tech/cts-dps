@@ -21,7 +21,7 @@ import httpx
 from sqlalchemy import func, select, true
 from sqlalchemy.orm import Session, sessionmaker
 
-from dps import jobs
+from dps import callback, jobs
 from dps.agent import usage
 from dps.db import Database, require_snapshot_isolation
 from dps.ingest.file_store import FileStore
@@ -99,8 +99,10 @@ class Worker:
             events, last = feed.read(db, cursor.seq, self.settings.events_push_batch)
             if not events:
                 return 0
+            events = callback.enrich(db, events, self.settings.pipeline_version,
+                                     self.settings.events_push_max_result_kb)
             try:
-                resp = self.core._request("POST", path, json={"events": events})
+                resp = self._post_events(path, events)
             except (SpringUnavailable, httpx.HTTPError) as ex:
                 log.warning("event push to Spring failed (%d events, retried later): %s", len(events),
                             type(ex).__name__)
@@ -124,13 +126,18 @@ class Worker:
             db.commit()
         return pushed
 
+    def _post_events(self, path: str, events: list[dict]):
+        """One signed POST of ``{"events": [...]}`` (dps.callback: X-DPS-Signature over the exact body bytes)."""
+        body, headers = callback.body_and_headers(events, self.settings.events_push_secret)
+        return self.core._request("POST", path, content=body, headers=headers)
+
     def _push_one_by_one(self, db: Session, path: str, events: list[dict]) -> int:
         from dps import services
 
         delivered = 0
         for event in events:
             try:
-                resp = self.core._request("POST", path, json={"events": [event]})
+                resp = self._post_events(path, [event])
             except (SpringUnavailable, httpx.HTTPError) as ex:
                 raise SpringUnavailable(f"event push interrupted: {type(ex).__name__}") from ex
             if resp.status_code < 400:
@@ -159,14 +166,21 @@ class Worker:
         except Exception:  # noqa: BLE001 - retried next hour; alerting watches the seal age
             log.warning("audit seal failed", exc_info=True)
 
-    def run_once(self) -> bool:
-        """Scheduler tasks (leader only), then at most one job. Returns True when a job was processed."""
-        self._heartbeat()
+    runs_scheduler = True  # False for the job threads of a process whose scheduler thread does it (main)
+
+    def scheduler_tick(self) -> None:
+        """Scheduler tasks, on the leader only: push events (the CTS callback), age the queue, reap, seal."""
         if self._is_leader():
             self.push_events()
             self._age_queue()
             self._reap()
             self._seal()
+
+    def run_once(self) -> bool:
+        """Scheduler tasks (leader only), then at most one job. Returns True when a job was processed."""
+        self._heartbeat()
+        if self.runs_scheduler:
+            self.scheduler_tick()
         limits = jobs.Limits(per_tenant=self.settings.queue_max_running_per_tenant,
                              per_batch=self.settings.queue_max_running_per_batch)
         with self.session_factory() as db:
@@ -610,6 +624,13 @@ def main() -> None:  # pragma: no cover - process entry point
     workers = [_one_worker(settings if count == 1 else settings.model_copy(
         update={"worker_id": f"{settings.worker_id}-{n + 1}"}), database, core) for n in range(count)]
     log.info("DPS worker %s started (pool=%s, %d job(s) at a time)", settings.worker_id, settings.worker_pool, count)
+    # One API: callbacks must not wait for a long job to end, so the scheduler also runs on its own thread
+    # (its own worker id: the leader lock still lets one process push).
+    scheduler = Worker(settings.model_copy(update={"worker_id": f"{settings.worker_id}-scheduler"}),
+                       database.session_factory, core, {})
+    threading.Thread(target=run_scheduler, args=(scheduler, stop), name="dps-scheduler", daemon=True).start()
+    for w in workers:
+        w.runs_scheduler = False
     if count == 1:
         run_loop(workers[0], stop)
         return
@@ -634,6 +655,17 @@ def _one_worker(settings: Settings, database: Database, core: SpringClient) -> W
     return Worker(settings, database.session_factory, core, {}, ingestor, page_models,
                   build_analyzer(settings, database),
                   build_pack_runner(settings, database, core, page_models, require_ai=True))
+
+
+def run_scheduler(worker: Worker, stop: dict, sleep: Callable[[float], None] = time.sleep,
+                  every: float = 2.0) -> None:
+    """The scheduler alone, every ``every`` seconds, so events reach CTS while every job thread is busy."""
+    while not stop["flag"]:
+        try:
+            worker.scheduler_tick()
+        except Exception:  # noqa: BLE001 - the next tick tries again
+            log.exception("scheduler tick failed; trying again")
+        sleep(every)
 
 
 def run_loop(worker: Worker, stop: dict, sleep: Callable[[float], None] = time.sleep) -> None:

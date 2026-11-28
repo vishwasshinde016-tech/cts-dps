@@ -1,0 +1,938 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cts.local/dps/schemas/app-result.json",
+  "title": "dps.app-result/1.0",
+  "description": "The finished output of one document sent with POST /dps/v1/documents, in CTS terms. It travels in the final callback event (payload.result). CTS does all review: every item carries needsReview, confidence and evidence. A value DPS could not read is null with a warning; DPS never guesses. Blocks that do not apply to the document type are empty arrays or null.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "jobId",
+    "status",
+    "documentProfile",
+    "covenants",
+    "scheduleTerms",
+    "agreementTerms",
+    "amendmentChanges",
+    "figures",
+    "certificateStatuses",
+    "stockStatement",
+    "warnings"
+  ],
+  "properties": {
+    "schema": {
+      "const": "dps.app-result/1.0"
+    },
+    "jobId": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "DONE",
+        "NEEDS_REVIEW"
+      ],
+      "description": "NEEDS_REVIEW: at least one item has needsReview true. Both are usable results."
+    },
+    "documentProfile": {
+      "$ref": "#/$defs/documentProfile"
+    },
+    "covenants": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/covenant"
+      }
+    },
+    "scheduleTerms": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/scheduleTerm"
+      }
+    },
+    "agreementTerms": {
+      "type": "array",
+      "description": "Sanction letter and agreement terms: SANCTIONED_AMOUNT, TENOR_MONTHS, INTEREST_RATE, FACILITY_TYPE, EFFECTIVE_DATE ...",
+      "items": {
+        "$ref": "#/$defs/agreementTerm"
+      }
+    },
+    "amendmentChanges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/amendmentChange"
+      }
+    },
+    "effectiveDate": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date"
+    },
+    "figures": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/figure"
+      }
+    },
+    "certificateStatuses": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/certificateStatus"
+      }
+    },
+    "stockStatement": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/stockStatement"
+        }
+      ]
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/warning"
+      }
+    }
+  },
+  "$defs": {
+    "evidence": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "quote": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2000
+        },
+        "sheet": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cell": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "warning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "A code from catalogues/errors.yaml"
+        },
+        "message": {
+          "type": "string"
+        },
+        "fieldId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "reviewable": {
+      "type": "object",
+      "required": [
+        "fieldId",
+        "confidence",
+        "needsReview",
+        "evidence"
+      ],
+      "properties": {
+        "fieldId": {
+          "type": "string",
+          "description": "DPS finding id, stable for this job"
+        },
+        "confidence": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "needsReview": {
+          "type": "boolean"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "documentProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "documentType",
+        "typeConfidence",
+        "legibility",
+        "keyPages",
+        "signatureStatus",
+        "reportingPeriod",
+        "identifiers",
+        "facilityCandidates",
+        "currency",
+        "units",
+        "issuer",
+        "missingRequiredFields"
+      ],
+      "properties": {
+        "documentType": {
+          "type": "string",
+          "enum": [
+            "LOAN_AGREEMENT",
+            "SANCTION_LETTER",
+            "AMENDMENT",
+            "WAIVER_CONSENT",
+            "FINANCIAL_STATEMENT",
+            "COMPLIANCE_CERTIFICATE",
+            "STOCK_STATEMENT",
+            "OTHER",
+            "UNKNOWN"
+          ]
+        },
+        "typeConfidence": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "legibility": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "GOOD",
+            "PARTIAL",
+            "POOR",
+            null
+          ]
+        },
+        "keyPages": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "signatureStatus": {
+          "type": "string",
+          "enum": [
+            "SIGNED",
+            "UNSIGNED",
+            "UNKNOWN"
+          ]
+        },
+        "reportingPeriod": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            },
+            "to": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          }
+        },
+        "identifiers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "value"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "BORROWER_NAME, CIN, LOAN_ACCOUNT, FACILITY_ID, PAN, LEI ..."
+              },
+              "value": {
+                "type": "string"
+              },
+              "evidence": {
+                "$ref": "#/$defs/evidence"
+              }
+            }
+          }
+        },
+        "facilityCandidates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "currency": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z]{3}$"
+        },
+        "units": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issuer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missingRequiredFields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "covenant": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/reviewable"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "name",
+        "category",
+        "expression",
+        "covenantMasterId",
+        "matchStatus",
+        "frequency",
+        "cron",
+        "startDate",
+        "conditionType"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "FINANCIAL",
+            "NON_FINANCIAL"
+          ]
+        },
+        "expression": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "FINANCIAL: a condition in the CTS formula language over CTS measure codes, validated by CTS when DPS could reach it; NON_FINANCIAL: the instruction text."
+        },
+        "covenantMasterId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only when matchStatus is MATCHED; never invented."
+        },
+        "matchStatus": {
+          "type": "string",
+          "enum": [
+            "MATCHED",
+            "CANDIDATES",
+            "NONE"
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "covenantMasterId",
+              "name"
+            ],
+            "properties": {
+              "covenantMasterId": {
+                "type": "string"
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "frequency": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "DAILY",
+            "WEEKLY",
+            "MONTHLY",
+            "QUARTERLY",
+            "YEARLY",
+            "CUSTOM",
+            null
+          ],
+          "description": "The CTS Frequency enum. Half-yearly is CUSTOM with cron."
+        },
+        "cron": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "conditionType": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "PRECEDENT",
+            "SUBSEQUENT",
+            null
+          ]
+        },
+        "possible": {
+          "type": "boolean",
+          "description": "true: a sentence that may be a duty but DPS's AI dismissed it or could not confirm it (kept so nothing is silently dropped); a person decides. Show it apart from the covenants."
+        }
+      }
+    },
+    "scheduleTerm": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/reviewable"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "kind",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "TEST_FREQUENCY, FIRST_TEST_DATE, CURE_PERIOD, REPORTING_DEADLINE, DELIVERABLE ..."
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "null"
+          ]
+        },
+        "appliesTo": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "fieldId of the covenant it belongs to, or null for the whole document"
+        }
+      }
+    },
+    "amendmentChange": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/reviewable"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "appliedCovenantId",
+        "change",
+        "from",
+        "to",
+        "effectiveDate"
+      ],
+      "properties": {
+        "appliedCovenantId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The baseCovenants id it changes; null for a new covenant or when no base matched (warning)."
+        },
+        "change": {
+          "type": "string",
+          "enum": [
+            "ADDED",
+            "REMOVED",
+            "THRESHOLD_CHANGED",
+            "DEFINITION_CHANGED",
+            "SCHEDULE_CHANGED",
+            "WAIVED",
+            "UNCHANGED"
+          ]
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effectiveDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The covenant or clause the change is about, as the document names it"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the document does to it, in one line (the document's own words or DPS's summary): show it beside from/to, which are expressions and often empty for a waiver or a wording change"
+        }
+      }
+    },
+    "figure": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/reviewable"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "value",
+        "unit",
+        "asOfDate",
+        "basis"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "CTS measure code, e.g. EBITDA, TOTAL_DEBT, NET_WORTH, DSCR"
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The line as printed in the document"
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Currency and scale (e.g. INR_CRORE) or a ratio unit (x, %)"
+        },
+        "asOfDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "basis": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "STANDALONE",
+            "CONSOLIDATED",
+            null
+          ]
+        }
+      }
+    },
+    "certificateStatus": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/reviewable"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "covenant",
+        "figure",
+        "declared"
+      ],
+      "properties": {
+        "covenant": {
+          "type": "string",
+          "description": "The covenant as the certificate names it"
+        },
+        "measureKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "figure": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "declared": {
+          "type": "string",
+          "enum": [
+            "COMPLIED",
+            "BREACHED",
+            "NOT_STATED"
+          ]
+        }
+      }
+    },
+    "amount": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/reviewable"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "stockStatement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asOfDate",
+        "currency",
+        "units",
+        "rawMaterials",
+        "workInProgress",
+        "finishedGoods",
+        "stockInTransit",
+        "totalStock",
+        "receivablesUpTo90Days",
+        "receivablesOver90Days",
+        "receivablesTotal",
+        "tradeCreditors",
+        "marginStockPct",
+        "marginReceivablesPct",
+        "drawingPower",
+        "sanctionedLimit",
+        "outstanding",
+        "dpShortfall"
+      ],
+      "properties": {
+        "asOfDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "currency": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z]{3}$"
+        },
+        "units": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rawMaterials": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "workInProgress": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "finishedGoods": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "stockInTransit": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "totalStock": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "receivablesUpTo90Days": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "receivablesOver90Days": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "receivablesTotal": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "tradeCreditors": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "marginStockPct": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "marginReceivablesPct": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "drawingPower": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "sanctionedLimit": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "outstanding": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        },
+        "dpShortfall": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/amount"
+            }
+          ],
+          "description": "null when the statement does not print it"
+        }
+      },
+      "description": "Stock statement amounts as printed (unit in units); a margin is a percentage."
+    },
+    "agreementTerm": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/reviewable"
+        }
+      ],
+      "type": "object",
+      "unevaluatedProperties": false,
+      "required": [
+        "key",
+        "text",
+        "amount",
+        "currency",
+        "date"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "amount": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "currency": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z]{3}$"
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        }
+      }
+    }
+  }
+}

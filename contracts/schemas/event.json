@@ -128,6 +128,8 @@
       "$ref": "#/$defs/versionedPayload",
       "required": ["resultUrl"],
       "properties": {
+        "clientReference": {"type": "string", "maxLength": 128, "description": "One API: the CTS clientReference of the upload, added when the event is pushed; correlate by jobId first"},
+        "result": {"$ref": "app-result.json", "description": "One API: the finished output in CTS terms, added when the event is pushed and it fits DPS_EVENTS_PUSH_MAX_RESULT_KB; else read resultUrl"},
         "skillPack": {"type": "string"},
         "fields": {"type": "integer"},
         "toReview": {"type": "integer"},
@@ -145,6 +147,8 @@
       "$ref": "#/$defs/versionedPayload",
       "required": ["resultUrl"],
       "properties": {
+        "clientReference": {"type": "string", "maxLength": 128, "description": "One API: the CTS clientReference of the upload, added when the event is pushed; correlate by jobId first"},
+        "result": {"$ref": "app-result.json", "description": "One API: the finished output in CTS terms, added when the event is pushed and it fits DPS_EVENTS_PUSH_MAX_RESULT_KB; else read resultUrl"},
         "skillPack": {"type": "string"},
         "fields": {"type": "integer"},
         "toReview": {"type": "integer"},
@@ -170,6 +174,7 @@
     "dps.job.failed": {
       "$ref": "#/$defs/versionedPayload",
       "properties": {
+        "clientReference": {"type": "string", "maxLength": 128, "description": "One API: the CTS clientReference of the upload, added when the event is pushed; correlate by jobId first"},
         "errorCode": {"type": "string"},
         "message": {"type": "string"},
         "quarantine": {"type": "boolean"}
@@ -178,6 +183,7 @@
     "dps.job.dead": {
       "$ref": "#/$defs/versionedPayload",
       "properties": {
+        "clientReference": {"type": "string", "maxLength": 128, "description": "One API: the CTS clientReference of the upload, added when the event is pushed; correlate by jobId first"},
         "errorCode": {"type": "string"},
         "message": {"type": "string"},
         "attempts": {"type": "integer"}
@@ -186,6 +192,7 @@
     "dps.job.cancelled": {
       "$ref": "#/$defs/versionedPayload",
       "properties": {
+        "clientReference": {"type": "string", "maxLength": 128, "description": "One API: the CTS clientReference of the upload, added when the event is pushed; correlate by jobId first"},
         "cancelledBy": {"type": "string"},
         "cancelled": {"type": "boolean"},
         "errorCode": {"type": "string"},
