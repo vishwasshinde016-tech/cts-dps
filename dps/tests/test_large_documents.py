@@ -176,3 +176,19 @@ def test_the_parser_pool_hands_out_a_free_child():
     pool.parse(sandbox.ParseRequest(b"%PDF", "PDF", "sha"))  # the other one is free
     assert used[-1] is not first
     pool._free.put(first)
+
+
+def test_a_long_amendment_sends_the_pages_with_most_keywords_not_the_first_ones():
+    # Big-file run, 29 Nov 2026: a 375-page amendment and restatement had 156 keyword pages for 80 places; the first
+    # 80 in page order were sent (pages 1-181), so the financial covenant on page 311 was never read
+    from dps.skills.common import select_pages
+    from dps.skills.runner import KEYWORDS
+
+    pages = [{"no": n, "text": "This clause is amended." if n != 311 else
+              "Section 7.11 Financial Covenant. This clause is amended: the covenant is deleted and substituted."}
+             for n in range(1, 376)]
+    candidate = {"source": {"page": 2}}
+    chosen = [p["no"] for p in select_pages(pages, [candidate], KEYWORDS["amendment_diff"], 80)]
+    # the rule candidate (page 2) first, then page 311 (most keywords), then equal pages in page order; the prompt
+    # still gets them in page order
+    assert chosen == [*range(1, 80), 311]

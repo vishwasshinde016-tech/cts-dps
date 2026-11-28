@@ -93,16 +93,17 @@ def issue(code: str, message: str | None = None) -> dict:
 
 def select_pages(pages: list[dict], candidates: list[dict], keywords: re.Pattern | None,
                  max_pages: int = 25) -> list[dict]:
-    """Pages the model needs: those holding rule candidates, then keyword pages, in page order."""
+    """Pages the model needs: those holding rule candidates, then the keyword pages with the most keywords (equal
+    ones in page order); returned in page order. Big-file run, 29 Nov 2026: a 375-page amendment had 156 keyword
+    pages for 80 places and the first 80 in page order were sent, so its financial covenant (page 311) was not."""
     wanted: list[int] = []
     for f in candidates:
         no = f["source"]["page"]
         if no and no not in wanted:
             wanted.append(no)
     if keywords is not None:
-        for p in pages:
-            if p["no"] not in wanted and keywords.search(p.get("text") or ""):
-                wanted.append(p["no"])
+        hits = [(len(keywords.findall(p.get("text") or "")), p["no"]) for p in pages if p["no"] not in wanted]
+        wanted += [no for count, no in sorted(hits, key=lambda h: (-h[0], h[1])) if count]
     if not wanted:
         wanted = [p["no"] for p in pages[:max_pages]]
     keep = set(wanted[:max_pages])
