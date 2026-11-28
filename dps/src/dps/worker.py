@@ -508,7 +508,8 @@ def build_ingestor(settings: Settings) -> Ingestor:
 
     store = LocalStore(settings.storage_dir, settings.staging_dir, settings.derived_dir,
                        settings.max_file_mb * 1024 * 1024)
-    return Ingestor(store, settings.pipeline_version, sandbox_parser(settings.worker_pool, settings.parser_socket),
+    return Ingestor(store, settings.pipeline_version, sandbox_parser(settings.worker_pool, settings.parser_socket,
+                                                                    settings.parse_children()),
                     ocr=settings.ocr_enabled, heavy=settings.worker_pool == "HEAVY")
 
 

@@ -203,3 +203,40 @@ def test_a_change_says_what_it_is_about_even_without_expressions():
     out = valid(app_view(result([waived], jobType="EXTRACT_AMENDMENT"), "AMENDMENT"))
     change = out["amendmentChanges"][0]
     assert (change["name"], change["description"]) == ("Section 6.09", "Waives 6.09 breaches to Dec")
+
+
+def test_a_possible_covenant_the_agent_read_as_a_ratio_goes_to_cts_as_financial():
+    # Big-file run, 29 Nov 2026: "Interest and Rent Coverage Ratio ... less than 2.00 to 1.00", read by the Document
+    # Agent only (a possible covenant), reached CTS as NON_FINANCIAL with the quote as its expression
+    f = dscr(value={"metric": "FIXED_CHARGE_COVERAGE_RATIO", "expression": "FIXED_CHARGE_COVERAGE_RATIO >= 2"},
+             issues=[{"code": "AI_ONLY", "message": "found by the Document Agent only"}], status="NEEDS_REVIEW")
+    f["group"] = "POSSIBLE_COVENANT"
+    cov = valid(app_view(result([f]), "LOAN_AGREEMENT"))["covenants"][0]
+    assert (cov["category"], cov["expression"], cov["possible"], cov["needsReview"]) == \
+        ("FINANCIAL", "FIXED_CHARGE_COVERAGE_RATIO >= 2", True, True)
+
+
+def test_a_possible_covenant_without_a_financial_reading_stays_non_financial():
+    f = field("POSSIBLE_COVENANT", "Rent Coverage Ratio", {"metric": "POSSIBLE_COVENANT", "expression": None,
+                                                           "category": None}, quote="Permit the ratio to be less")
+    cov = valid(app_view(result([f]), "LOAN_AGREEMENT"))["covenants"][0]
+    expected = ("NON_FINANCIAL", "Permit the ratio to be less", True)
+    assert (cov["category"], cov["expression"], cov["possible"]) == expected
+    reporting = field("POSSIBLE_COVENANT", "Annual accounts", {"metric": "FIN_STATEMENTS", "category": "reporting",
+                                                               "expression": "deliver within 120 days"}, fid="f-2")
+    assert valid(app_view(result([reporting]), "LOAN_AGREEMENT"))["covenants"][0]["category"] == "NON_FINANCIAL"
+
+
+def test_sentences_the_agent_dismissed_are_warnings_not_covenants():
+    # Big-file run, 29 Nov 2026: a 281-page agreement sent CTS 79 rows "Dismissed by the Document Agent on page N"
+    # as covenants an RM could apply. They stay for review: a warning with the page, and the result needs review.
+    why = "the Document Agent said 2 duty sentence(s) on page 12 are not covenants (definition); confirm or reject"
+    dismissed = field("POSSIBLE_COVENANT", "Dismissed by the Document Agent on page 12",
+                      {"metric": "OTHER", "operator": None, "threshold": None, "unit": None, "expression": None},
+                      fid="f-9", page=12, status="NEEDS_REVIEW", confidence=0.3,
+                      issues=[{"code": "AI_DISMISSED", "message": why}])
+    dismissed["method"] = "COVERAGE"
+    view = valid(app_view(result([dscr(), dismissed]), "LOAN_AGREEMENT"))
+    assert [c["fieldId"] for c in view["covenants"]] == ["f-1"]
+    assert {"code": "AI_DISMISSED", "fieldId": "f-9", "message": dismissed["issues"][0]["message"]} in view["warnings"]
+    assert view["status"] == "NEEDS_REVIEW"

@@ -205,6 +205,9 @@ in your style or apply it; keep the behaviour below.
      (covenant `name`, "applied <id>" or "not a covenant of this CP", change + `description`, from, to, effective
      date, evidence); certificate table (covenant, figure, declared badge); stock statement table; figures table;
      schedule and agreement terms line; warning count and codes.
+   - a "To check" list of the `AI_DISMISSED` warnings (each message names the page and why the Document Agent said
+     the sentences there are not covenants). They are **not** covenants and are never added to the grid; the person
+     opens the page and, if one is a covenant, adds it with "Add custom covenant".
 3. Place it:
    - **Onboarding wizard** (`CpOnboardingWizard.tsx`, the "Review & configure" step, above the grid), purpose
      ONBOARDING, with `onUseCovenant`:
@@ -268,6 +271,8 @@ in your style or apply it; keep the behaviour below.
 | Assessment CP-1004 | compliance certificate PDF and photo (PNG) | 3 certified figures each (DSCR 2.22, PADSCR 1.98, LLCR 9.05) |
 | Assessment CP-1004 | financial statement PDF | FINANCIAL_STATEMENT, figures with unit and period |
 | Assessment CP-1004 | stock statement CSV and XLSX (XLSX with "Let DPS decide") | STOCK_STATEMENT, all 14 amounts exact (drawing power 405, shortfall 20) |
+| Onboarding CP-1003 (29 Nov 2026) | agreement PDF, 34 MB, 281 pages | uploaded from the screen in 90 s after C15 was changed in the test copy; DPS read it (LOAN_AGREEMENT) |
+| DPS one API directly | 75 MB amendment (529 pages) | `413 FILE_TOO_LARGE` "The file is larger than 50 MB." (the limit; CTS shows the message) |
 
 ## 10. Problems found in the CTS app itself (please review; fix what you agree with)
 
@@ -291,6 +296,7 @@ ones you fix and which ones are already handled in your environment.
 | C12 | Seed scripts | demo `V23__extension_waiver_demo_data.sql` has a MySQL syntax error (line 89); auth `V8`/`V9` add columns `V1` already creates (`Duplicate column`) | Fix the scripts so a fresh install runs clean |
 | C13 | Recommendations depend on C1 | "Recommendations unavailable" on CP-1001/1002 until C1 was patched by hand; after that the wizard loaded 42 recommendations | Comes with C1 |
 | C14 | CP detail page hides data for non-owners | the monitoring list (`/monitoring/cps/{cpId}/covenants`) is scoped by RM ownership and shows "No covenants applied to this CP yet" to other users although the CP has 4 active covenants | Confirm this is intended; if yes, say "no covenants you own" instead |
+| C15 | Large uploads fail after 10 s, and are sent three times | a 34 MB agreement uploaded from the onboarding screen: `FILE_UPLOAD_FAILED` "The file could not be stored." after 34 s (gateway 502); log: `TimeoutException: Did not observe any item or terminal signal within 10000ms` in `WebClientFileUploadClient`. `resilience4j.timelimiter.instances.fileUpload.timeout-duration: 10s` cuts the upload, and `retry.instances.fileUpload.max-attempts: 3` sends the whole file again each time. With 120 s and one attempt the same upload took 90 s and worked | Size the upload time limit to the largest file (50 MB): e.g. `timeout-duration: 120s`; do not retry an upload that may already be stored (`max-attempts: 1`, or retry only on connect errors); show "uploading" in the UI while it runs |
 
 ## 11. Done when
 

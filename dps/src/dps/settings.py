@@ -176,10 +176,20 @@ class Settings(BaseSettings):
     # The HEAVY pool's own limit: one Docling job can use 6 GB (Limits.for_pool), so three at once would need 18 GB.
     # worker_threads applies to the STANDARD pool only.
     heavy_worker_threads: int = Field(default=1, ge=1, le=8)
+    # Sandboxed children reading the page ranges of one long PDF at once (big-file run, 29 Nov 2026: 281 pages read
+    # on one core). Same page model as one child; more CPU and memory while it runs (each child has the pool's
+    # memory limit). Child processes only: with the parser container (parser_socket) the container splits by its
+    # own DPS_PARSER_CHILDREN, sized to its CPUs and memory.
+    parse_parallel: int = Field(default=4, ge=1, le=16)
+    heavy_parse_parallel: int = Field(default=2, ge=1, le=8)
 
     def job_threads(self) -> int:
         """Jobs this worker process runs at once: HEAVY uses heavy_worker_threads, every other pool worker_threads."""
         return self.heavy_worker_threads if self.worker_pool.upper() == "HEAVY" else self.worker_threads
+
+    def parse_children(self) -> int:
+        """Children one long PDF is read with: HEAVY uses heavy_parse_parallel, every other pool parse_parallel."""
+        return self.heavy_parse_parallel if self.worker_pool.upper() == "HEAVY" else self.parse_parallel
 
     ai_skip_confident: bool = True
     # The same messages to the same model are answered from the cache (dps_ai_cache) instead of a new call. Off by

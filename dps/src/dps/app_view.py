@@ -63,7 +63,12 @@ def _frequency(test: dict | None) -> tuple[str | None, str | None]:
 
 def _covenant(f: dict) -> dict:
     value, library = f.get("value") or {}, f.get("libraryMatch") or {}
-    financial = f["group"] == "FINANCIAL_COVENANT"
+    # A possible covenant the Document Agent read as a financial test (a metric, an operator, a threshold) is a
+    # financial covenant to review, not a qualitative one (big-file run, 29 Nov 2026: a 2.00x coverage ratio went to
+    # CTS as NON_FINANCIAL with its quote as the expression)
+    financial = f["group"] == "FINANCIAL_COVENANT" or (
+        f["group"] == "POSSIBLE_COVENANT" and str(value.get("category") or "").lower() == "financial"
+        and bool(value.get("expression")))
     master = library.get("covenantMasterId")
     candidates = [{"covenantMasterId": str(c["covenantMasterId"]), "name": c.get("name")}
                   for c in library.get("candidates") or [] if c.get("covenantMasterId")]
@@ -201,7 +206,10 @@ def app_view(result: dict, expected_type: str | None) -> dict:
     by_group: dict[str, list[dict]] = {}
     for f in fields:
         by_group.setdefault(f.get("group"), []).append(f)
-    covenant_fields = [f for g in COVENANT_GROUPS for f in by_group.get(g, [])]
+    # Sentences the Document Agent said are not covenants stay for a person, as AI_DISMISSED warnings (page, reason,
+    # fieldId), not as covenant rows an RM could apply (big-file run, 29 Nov 2026: 79 such rows for one agreement)
+    dismissed = [f for f in fields if _dismissed(f)]
+    covenant_fields = [f for g in COVENANT_GROUPS for f in by_group.get(g, []) if not _dismissed(f)]
     changes = [_change(f, effective) for f in covenant_fields if amendment and (f.get("value") or {}).get("change")]
     changes += [_change(f, effective) for f in by_group.get("WAIVER", [])]
     figures = [_figure(f) for f in by_group.get("STATEMENT_LINE", [])]
@@ -223,5 +231,9 @@ def app_view(result: dict, expected_type: str | None) -> dict:
         out["stockStatement"] = _stock(by_group.get("STATEMENT_LINE", []))
     items = [*out["covenants"], *out["scheduleTerms"], *out["agreementTerms"], *changes, *figures,
              *out["certificateStatuses"]]
-    out["status"] = "NEEDS_REVIEW" if any(i["needsReview"] for i in items) else "DONE"
+    out["status"] = "NEEDS_REVIEW" if dismissed or any(i["needsReview"] for i in items) else "DONE"
     return out
+
+
+def _dismissed(f: dict) -> bool:
+    return f.get("method") == "COVERAGE" and any(i.get("code") == "AI_DISMISSED" for i in f.get("issues") or [])

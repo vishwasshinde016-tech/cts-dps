@@ -148,14 +148,14 @@ document are empty (`[]` or `null`).
 | Block | Filled for | CTS use |
 |---|---|---|
 | `documentProfile` | every document | type, legibility, key pages, signature, period, identifiers (borrower, CIN, loan account, facility), currency, units, issuer, missing required fields: the architect's "structural validation" |
-| `covenants[]` | agreement, sanction letter | `name`, `category`, `expression` (CTS formula language, CTS measure codes), `covenantMasterId` only when `matchStatus` is `MATCHED` (else `CANDIDATES` with `candidates[]`, or `NONE`: use the custom-covenant route), `frequency` (CTS `Frequency` enum; half-yearly is `CUSTOM` + `cron`), `startDate`; `possible: true` = a sentence DPS could not confirm as a duty, shown apart |
+| `covenants[]` | agreement, sanction letter | `name`, `category`, `expression` (CTS formula language, CTS measure codes), `covenantMasterId` only when `matchStatus` is `MATCHED` (else `CANDIDATES` with `candidates[]`, or `NONE`: use the custom-covenant route), `frequency` (CTS `Frequency` enum; half-yearly is `CUSTOM` + `cron`), `startDate`; `possible: true` = a sentence DPS could not confirm as a duty, shown apart (a possible covenant the Document Agent read as a financial test comes as `FINANCIAL` with its expression, still `possible`) |
 | `scheduleTerms[]` | agreement, sanction letter | testing calendar, reporting deadlines, cure windows |
 | `agreementTerms[]` | sanction letter, agreement | sanctioned amount, tenor, interest rate, facility type |
 | `amendmentChanges[]`, `effectiveDate` | amendment, waiver | per `appliedCovenantId`: `ADDED`, `REMOVED`, `THRESHOLD_CHANGED`, `DEFINITION_CHANGED`, `SCHEDULE_CHANGED`, `WAIVED`, with `from` / `to`, `name` and a one-line `description` |
 | `figures[]` | financial statement, stock statement | `key` (CTS measure code: `EBITDA`, `TOTAL_DEBT`, `NET_WORTH` ... ), `value`, `unit`, `asOfDate`, `basis` |
 | `certificateStatuses[]` | compliance certificate | `covenant`, `figure`, `declared` (`COMPLIED`, `BREACHED`, `NOT_STATED`) |
 | `stockStatement` | stock statement | stock by type, receivables up to / over 90 days, creditors, margins, drawing power, limit, outstanding, shortfall (as printed, `units` says lakh / crore) |
-| `warnings[]` | every document | `code`, `message`, `fieldId` (null for the whole document) |
+| `warnings[]` | every document | `code`, `message`, `fieldId` (null for the whole document); `AI_DISMISSED`: duty-like sentences on a page that the Document Agent said are not covenants (page and reason in the message), for a person to check; they are not in `covenants[]` and keep the result `NEEDS_REVIEW` |
 
 ## 5. Limits and many users
 
