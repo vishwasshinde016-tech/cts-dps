@@ -72,3 +72,14 @@ def test_without_the_cts_tables_the_request_rules_stand(client, app):
     r = upload(client, text_pdf([AMENDMENT]), {"purpose": "AMENDMENT", "cpId": "CP-1", "clientReference": "a-3"},
                "cts-data-key-05")
     assert r.status_code == 400 and r.json()["code"] == "BASE_REQUIRED"
+
+
+def test_a_document_carries_its_cp_in_the_cts_column(client, app):
+    from dps.models import Document
+
+    request = {"purpose": "ONBOARDING", "cpId": "CP-7", "clientReference": "d-1"}
+    r = upload(client, text_pdf(["A loan agreement"]), request, "cts-data-key-06")
+    assert r.status_code == 202, r.text
+    with app.state.db.session_factory() as s:
+        doc = s.get(Document, s.get(Job, r.json()["jobId"]).document_id)
+        assert doc.cp_id == "CP-7" and doc.document_version_id == doc.id and doc.cts_object_key == f"dps/{doc.id}"

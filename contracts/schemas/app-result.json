@@ -343,6 +343,15 @@
           "items": {
             "type": "string"
           }
+        },
+        "suggestedPurpose": {
+          "description": "Set when the document belongs to another flow than the one it was sent for: the purpose to send it with (the screen can say where it goes). Null when it fits.",
+          "enum": [
+            "ONBOARDING",
+            "AMENDMENT",
+            "ASSESSMENT",
+            null
+          ]
         }
       }
     },

@@ -11,7 +11,7 @@ from test_phase3_analyze import model_of
 from test_phase4_skills import AMENDMENT, CERTIFICATE, fake_job, make_worker, submit
 
 from dps import jobs
-from dps.models import Job
+from dps.models import Job, control_key
 from dps.skills import load
 from dps.skills import runner as skills
 
@@ -161,10 +161,10 @@ def test_events_are_pushed_to_spring_in_order_at_least_once(client, app, setting
     settings.events_push_path = "/api/v1/dps-tools/events"
     assert w.push_events() == 0  # Spring down: nothing lost, cursor unchanged
     with app.state.db.session_factory() as s:
-        assert s.get(PushCursor, "spring").seq == 0
+        assert s.get(PushCursor, control_key(PushCursor, "spring")).seq == 0
     state["down"] = False
     w._push_after = 0
     assert w.push_events() == 1 and received[0]["type"] == "dps.job.accepted"
     assert w.push_events() == 0  # nothing new
     with app.state.db.session_factory() as s:
-        assert s.get(PushCursor, "spring").seq == received[-1]["seq"]
+        assert s.get(PushCursor, control_key(PushCursor, "spring")).seq == received[-1]["seq"]

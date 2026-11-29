@@ -16,7 +16,7 @@
 #   2. creates .venv;
 #   3. installs DPS with the worker and dev extras (from the internet, or from offline-bundle\wheelhouse);
 #   4. creates .env from .env.example (only if .env is missing) and can save local Azure credentials;
-#   5. creates the database tables (Alembic);
+#   5. creates the local database tables (from the models; the bank's are made by CTS's Flyway);
 #   6. puts the PP-OCRv6 English OCR model where DPS looks for it, checking its SHA-256 (without it the OCR runs
 #      English words together);
 #   7. -Heavy: Docling in .venv-heavy and its layout/table/OCR models in %USERPROFILE%\.cache\docling\models;
@@ -139,9 +139,9 @@ if ($keyLine -and $keyLine.Trim() -ne 'AZURE_API_KEY=') {
     }
 }
 
-Step "5. Database tables (Alembic)"
-$code = Invoke-Native { & (Join-Path $dps ".venv\Scripts\alembic.exe") upgrade head }
-if ($code -ne 0) { Fail "alembic upgrade head failed" }
+Step "5. Database tables (local)"
+$code = Invoke-Native { & (Join-Path $dps ".venv\Scripts\python.exe") -c "from dps.db import Base, Database; import dps.models; from dps.settings import get_settings; Base.metadata.create_all(Database(get_settings().database_url).engine)" }
+if ($code -ne 0) { Fail "creating the local tables failed" }
 
 Step "6. OCR model (PP-OCRv6, English)"
 function Test-Ocr { return ((Test-Path $OcrTarget) -and ((Get-FileHash -Algorithm SHA256 $OcrTarget).Hash.ToLower() -eq $OcrSha)) }

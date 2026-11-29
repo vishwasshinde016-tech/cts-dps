@@ -30,6 +30,12 @@ UNITS = {"x": "TIMES", "times": "TIMES", "%": "PERCENT"}
 # the DSCR was read as 9.05). Each listed item keeps its own number; a table row has no such separators.
 _ITEMS = re.compile(r";|\(\s*(?:[ivx]{1,4}|[a-h])\s*\)")
 _TO_ONE = re.compile(r"(\d+(?:\.\d+)?)\s*:\s*1(?:\.0+)?(?![\d.])")  # "9.05 : 1" is 9.05
+# A number right after these words is the covenant's required level, not the certified figure: "DSCR: 1.45 times
+# (required not less than 1.20 times) - Complied" certifies 1.45 (UI test, 29 Nov 2026: 1.20 was read).
+_REQUIRED = re.compile(r"(?:required|requirement|threshold|covenant(?:ed)?\s+level|limit|minimum|maximum|min\.?|max\.?|"
+                       r"not\s+(?:less|more|lower|higher|greater)\s+than|at\s+(?:least|most)|(?:<|>)=?|≥|≤)"
+                       r"(?:\s+(?:of|is|was|being))?\W{0,3}$",
+                       re.I)
 
 
 def _segments(line: str) -> list[str]:
@@ -67,11 +73,12 @@ def rules(pages: list[dict], ctx: dict) -> list[dict]:
             metric = _best_metric(line)
             if not metric or metric in seen:
                 continue
-            figures = [m for m in FIGURE.finditer(line) if not re.fullmatch(r"(19|20)\d\d", m.group(1))]
+            figures = [m for m in FIGURE.finditer(line) if not re.fullmatch(r"(19|20)\d\d", m.group(1))
+                       and not _REQUIRED.search(line[max(0, m.start() - 30):m.start()])]
             if not figures:
                 continue
             fig = figures[-1]
-            # The certified (actual) figure is the last number on the line; a required level comes before it.
+            # The certified (actual) figure is the last number on the line that is not a stated required level.
             declared = None
             c = COMPLIED.search(line[fig.end():]) or COMPLIED.search(line)
             if c:

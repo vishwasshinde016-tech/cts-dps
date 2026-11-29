@@ -389,9 +389,6 @@ class _Doc:
                            for phrase in phrases for m in re.finditer(_alias_pattern(phrase), self.text, re.I)]
         return self._spans
 
-    def page_at(self, offset: int) -> Page | None:
-        found = self.page_span(offset)
-        return found[0] if found else None
 
     def page_span(self, offset: int) -> tuple[Page, int] | None:
         """The page holding ``offset`` and that page's start offset."""

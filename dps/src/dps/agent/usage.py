@@ -23,8 +23,6 @@ from dps.models import AiCall, AiUsage, ToolCall, utcnow
 from dps.ops import observability as obs
 from dps.settings import Settings
 
-# AGREEMENT_READ / STATEMENT_READ: the AI readers that check a document in the background (one call per document).
-PURPOSES = ("ASK_AI", "AGREEMENT_QA", "SUGGESTIONS", "NARRATIVE", "AGREEMENT_READ", "STATEMENT_READ")
 # Longest text kept per call: enough for the pages of a long agreement, small enough for the database.
 MAX_TEXT = 60_000
 

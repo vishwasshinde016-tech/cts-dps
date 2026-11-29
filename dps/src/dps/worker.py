@@ -23,11 +23,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from dps import callback, jobs
 from dps.agent import usage
-from dps.db import Database, require_snapshot_isolation
+from dps.db import Database
 from dps.ingest.file_store import FileStore
 from dps.ingest.pipeline import QUARANTINE, IngestFailed, Ingestor
 from dps.integrations.spring import SpringClient, SpringUnavailable
-from dps.models import Document, Job, utcnow
+from dps.models import Document, Job, control_key, utcnow
 from dps.ops import observability as obs
 from dps.settings import Settings, get_settings, llm_allowed, runtime_settings
 from dps.skills.statement_lines.reader import ContentFailed, NeedsHeavyPool
@@ -90,7 +90,7 @@ class Worker:
 
         pushed = 0
         with self.session_factory() as db:
-            cursor = db.get(PushCursor, "spring")
+            cursor = db.get(PushCursor, control_key(PushCursor, "spring"))
             if cursor is None:
                 cursor = PushCursor(name="spring", seq=0)
                 db.add(cursor)
@@ -448,12 +448,18 @@ class Worker:
         return True
 
     def _start_heartbeat(self, job_id: str, attempt: int) -> threading.Event:
-        """Renews the job's lease every third of its length until the returned event is set."""
+        """Renews the job's lease every third of its length until the returned event is set, for at most
+        ``worker_job_max_seconds``: a hung job then loses its lease like a dead worker's."""
         stop = threading.Event()
         lease = self.settings.worker_lease_seconds
+        give_up = time.monotonic() + self.settings.worker_job_max_seconds
 
         def beat() -> None:
             while not stop.wait(max(1.0, lease / 3)):
+                if time.monotonic() > give_up:
+                    log.error("Job %s: still running after %.0f s; its lease is no longer renewed", job_id,
+                              self.settings.worker_job_max_seconds)
+                    return
                 try:
                     with self.session_factory() as db:
                         if not jobs.renew_lease(db, job_id, self.settings.worker_id, lease, attempt):
@@ -602,7 +608,6 @@ def main() -> None:  # pragma: no cover - process entry point
     settings = runtime_settings()
     obs.setup("dps-worker-heavy" if settings.worker_pool == "HEAVY" else "dps-worker")
     database = Database(settings.database_url)
-    require_snapshot_isolation(database.engine)
     core = SpringClient.from_settings(settings)
     stop = {"flag": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(flag=True))
@@ -680,7 +685,9 @@ def heartbeat_healthy(settings: Settings) -> bool:
         age = time.time() - path.stat().st_mtime
     except OSError:
         return False
-    return 0 <= age <= max(60, settings.worker_lease_seconds)
+    # -5 s: the file system's clock and time.time() can differ by a moment (Windows): a fresh file can look newer
+    # than now
+    return -5 <= age <= max(60, settings.worker_lease_seconds)
 
 
 if __name__ == "__main__":  # pragma: no cover

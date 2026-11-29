@@ -12,7 +12,7 @@ from test_phase2_ingest import text_pdf
 from test_phase4_skills import submit
 
 from dps import jobs
-from dps.models import AuditEvent, AuditSeal, EventFeed, Job, Leader, ReviewDecision, utcnow
+from dps.models import AuditEvent, AuditSeal, EventFeed, Job, Leader, ReviewDecision, control_key, utcnow
 from dps.ops import production as ops
 
 OPS = h("ops-1", "SUPPORT")
@@ -23,7 +23,8 @@ def test_leader_lock_one_holder_and_takeover(app):
         assert ops.acquire_leader(s, "scheduler", "w1", 60)
         assert ops.acquire_leader(s, "scheduler", "w1", 60)  # renew
         assert not ops.acquire_leader(s, "scheduler", "w2", 60)
-        s.get(Leader, "scheduler").until = utcnow() - timedelta(seconds=1)  # w1 crashed: lease ran out
+        lock = s.get(Leader, control_key(Leader, "scheduler"))
+        lock.until = utcnow() - timedelta(seconds=1)  # w1 crashed: lease ran out
         s.commit()
         assert ops.acquire_leader(s, "scheduler", "w2", 60)
         ops.release_leader(s, "scheduler", "w2")

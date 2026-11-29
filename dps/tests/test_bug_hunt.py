@@ -61,6 +61,16 @@ def test_the_tax_charge_is_still_read(label):
     assert match_key(label) == "TAX"
 
 
+@pytest.mark.parametrize(("label", "key"), [
+    ("Earnings before interest, tax, depreciation and amortisation (EBITDA)", "EBITDA"),
+    ("Earnings before interest, taxes, depreciation, and amortization", "EBITDA"),
+    ("Earnings before interest and tax", "EBIT"),
+    ("Depreciation and amortisation expense", "DEPRECIATION")])
+def test_ebitda_written_out_is_not_depreciation(label, key):
+    # UI test, 29 Nov 2026: the longest phrase wins, and "depreciation and amortisation" beat "ebitda".
+    assert match_key(label) == key
+
+
 # ---------------------------------------------------------------- agreements
 
 def terms_of(text):

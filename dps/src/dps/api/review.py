@@ -28,7 +28,7 @@ from dps.api.access import tenant
 from dps.api.auth import ADMIN, SERVICE, SUPPORT, require_roles
 from dps.api.deps import DB, User, job_view
 from dps.errors import ApiError, not_found
-from dps.models import Document, DocumentCpLink, GoldenCandidate, Job, ReviewDecision, Run, utcnow
+from dps.models import Document, DocumentCpLink, GoldenCandidate, Job, ReviewDecision, Run, control_key, utcnow
 
 router = APIRouter()
 TYPE_TO_JOB = {"SANCTION_LETTER": "EXTRACT_SANCTION", "LOAN_AGREEMENT": "EXTRACT_AGREEMENT",
@@ -615,7 +615,7 @@ def golden_candidates(db: DB, user: User, status: str = "PENDING") -> dict:
 def decide_candidate(candidate_id: str, decision: Literal["accept", "reject"], db: DB, user: User,
                      x_user: Annotated[str | None, Header(alias="X-User")] = None) -> dict:
     require_roles(user, ADMIN, SUPPORT)
-    c = db.get(GoldenCandidate, candidate_id)
+    c = db.get(GoldenCandidate, control_key(GoldenCandidate, candidate_id))
     if c is None:
         raise not_found("Candidate")
     if c.status != "PENDING":

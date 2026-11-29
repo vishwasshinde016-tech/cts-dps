@@ -154,7 +154,8 @@ def test_production_refuses_unsigned_callbacks():
     from dps.settings import Settings
 
     with pytest.raises(ValidationError, match="DPS_EVENTS_PUSH_SECRET"):
-        Settings(env="prod", events_push_path="/api/v1/dps/callbacks", events_push_secret="")
+        Settings(env="prod", database_url="mysql+pymysql://dps_app:x@db/cov_monitoring",
+                 events_push_path="/api/v1/dps/callbacks", events_push_secret="")
     assert Settings(env="dev", events_push_path="/cb").events_push_secret == ""
 
 

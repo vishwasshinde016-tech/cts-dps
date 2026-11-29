@@ -115,12 +115,10 @@ def statement(database: Database, data: bytes, name: str, heavy: bool = True, pa
     return (reviewed_if_clean(flow) if reviewed else flow), doc_id
 
 
-def values(database: Database, cp: str = "CP-1", current: bool = True) -> dict[str, StatementValue]:
+def values(database: Database, cp: str = "CP-1") -> dict[str, StatementValue]:
+    """The CP's figures in cov_staging_value (one per line and date: a replaced value is only in the audit)."""
     with database.session_factory() as s:
-        q = select(StatementValue).where(StatementValue.cp_id == cp)
-        if current:
-            q = q.where(StatementValue.superseded.is_(False))
-        return {v.key: v for v in s.scalars(q)}
+        return {v.key: v for v in s.scalars(select(StatementValue).where(StatementValue.cp_id == cp))}
 
 
 GOOD_ROWS = [("Amounts in INR lakhs", None), ("EBITDA", 500), ("Short-term borrowings", 300),
@@ -161,18 +159,29 @@ def test_the_derived_values_switch_keeps_the_old_figures(database):
     assert v["TOTAL_DEBT"].derived and v["TOTAL_DEBT"].value == 10.0 and v["NET_DEBT"].value == 9.0
 
 
-def test_flow_b_new_upload_supersedes_and_rerun_is_idempotent(database):
+def test_flow_b_new_upload_replaces_keeps_the_old_value_in_the_audit_and_rerun_is_idempotent(database):
+    import json
+
+    from dps.models import AuditEvent
+
     statement(database, xlsx_bytes(GOOD_ROWS), "q1.xlsx")
     newer = [r if r[0] != "EBITDA" else ("EBITDA", 600) for r in GOOD_ROWS]
     flow, doc_id = statement(database, xlsx_bytes(newer), "q1-restated.xlsx")
     assert values(database)["EBITDA"].value == 6.0
-    assert len([v for v in values(database, current=False).values()]) >= 1
-    # Re-running the same document replaces its own rows instead of superseding them again.
+
+    def replaced():
+        with database.session_factory() as s:
+            return [json.loads(a.detail_json) for a in s.scalars(select(AuditEvent).where(
+                AuditEvent.action == "STATEMENT_VALUE_REPLACED"))]
+
+    assert [(r["key"], r["value"]) for r in replaced() if r["key"] == "EBITDA"] == [("EBITDA", 5.0)]
+    # Re-running the same document replaces its own rows: one EBITDA row, and no new audit line for its own values.
     deps = StatementDeps(database.session_factory, lambda d: xlsx_bytes(newer), FakeParser([]), True)
     StatementProcessingFlow(deps).kickoff(inputs={"job_id": "j2", "document_id": doc_id})
     with database.session_factory() as s:
         rows = s.scalars(select(StatementValue).where(StatementValue.key == "EBITDA")).all()
-    assert sorted((r.value, r.superseded) for r in rows) == [(5.0, True), (6.0, False)]
+    assert [r.value for r in rows] == [6.0]
+    assert [(r["key"], r["value"]) for r in replaced() if r["key"] == "EBITDA"] == [("EBITDA", 5.0)]
 
 
 def test_flow_b_csv_needs_review_then_reports_on_resume(database):
@@ -440,3 +449,21 @@ def test_worker_heartbeat_keeps_a_long_job_from_being_taken_over(database, tmp_p
     assert seen["other"] is None, "a second worker must not claim a job whose lease is being renewed"
     assert seen["until"] > started + timedelta(seconds=3)
     assert job(database, job_id).status == jobs.DONE
+
+
+def test_a_hung_job_stops_being_renewed_after_the_maximum_time(database, tmp_path):
+    """A job thread that hangs keeps no lease for ever: after worker_job_max_seconds another worker may take it."""
+    import time as _time
+
+    add_job(database, add_document(database))
+    seen = {}
+
+    def hung(db, j, model, raw):
+        _time.sleep(4.5)  # lease 3 s, renewed each second for at most 1 s, so it lapses during this sleep
+        with database.session_factory() as s:
+            seen["other"] = jobs.claim(s, "w-other", "STANDARD", 3, 3)
+        db.rollback()
+
+    w = worker(tmp_path, database, hung, worker_lease_seconds=3, worker_job_max_seconds=1)
+    w.run_once()
+    assert seen["other"] is not None, "after the maximum time the lease must lapse so the job can be retried"

@@ -102,6 +102,9 @@ class Settings(BaseSettings):
     # A running job's lease, renewed every third of it while the worker is alive: a worker that dies
     # gives its job back within this time, and a long job is never taken over while it still runs.
     worker_lease_seconds: int = 120
+    # The heartbeat stops renewing a job's lease after this long: a job whose thread hangs (no error, no end) then
+    # loses its lease and is retried, or set aside DEAD after its last attempt, instead of "running" for ever.
+    worker_job_max_seconds: float = Field(default=3600.0, gt=0)
     worker_heartbeat_file: Path | None = None
     go_live_evaluation_file: str = ""
     diagnostics_retention_days: int = Field(default=0, ge=0)
@@ -196,9 +199,14 @@ class Settings(BaseSettings):
     ai_cache_days: int = Field(default=30, ge=1)
 
     @model_validator(mode="after")
-    def _signed_callbacks(self) -> Settings:
-        """One API: in production a callback to CTS is always signed (CTS authenticates DPS by the signature)."""
-        if self.env.lower() in ("prod", "production") and self.events_push_path and not self.events_push_secret:
+    def _production_rules(self) -> Settings:
+        """In production DPS runs on the CTS MySQL database (SQLite is for tests and local runs only), and a callback
+        to CTS is always signed (CTS authenticates DPS by the signature)."""
+        if self.env.lower() not in ("prod", "production"):
+            return self
+        if not self.database_url.startswith("mysql"):
+            raise ValueError("DPS_DATABASE_URL must be the CTS MySQL database (mysql+pymysql://...) in production")
+        if self.events_push_path and not self.events_push_secret:
             raise ValueError("DPS_EVENTS_PUSH_SECRET is required when DPS_EVENTS_PUSH_PATH is set in production")
         return self
 

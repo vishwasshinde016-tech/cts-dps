@@ -38,9 +38,11 @@ class FakeChecker:
         return has_bypass(principal, read_only) or cp_id in self.owners.get(principal.user, set())
 
 
-# Set DPS_TEST_DATABASE_URL (e.g. mssql+pymssql://sa:...@localhost:1433/dps_test) to run the suite on
-# SQL Server instead of a throwaway SQLite file; each test then starts from an emptied schema.
+# Set DPS_TEST_DATABASE_URL (e.g. mysql+pymysql://root:...@localhost:3306/dps_test) to run the suite on MySQL,
+# the bank's database, instead of a throwaway SQLite file; each test then starts from an emptied schema.
 TEST_DATABASE_URL = os.environ.get("DPS_TEST_DATABASE_URL", "")
+# CTS tables some tests create by hand (test_cts_data): not DPS models, so drop_all would leave them behind
+CTS_TEST_TABLES = ("cov_applied_covenant", "cov_covenant_master", "cov_credit_proposal_cache")
 
 
 @pytest.fixture
@@ -49,6 +51,9 @@ def settings(tmp_path: Path) -> Settings:
     if TEST_DATABASE_URL:
         engine = make_engine(url)
         Base.metadata.drop_all(engine)
+        with engine.begin() as conn:
+            for table in CTS_TEST_TABLES:
+                conn.exec_driver_sql(f"DROP TABLE IF EXISTS {table}")
         engine.dispose()
     # _env_file=None: a developer's own .env (AI switched on, real paths) never changes what the tests run against
     return Settings(_env_file=None, database_url=url, storage_dir=tmp_path / "store",

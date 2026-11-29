@@ -8,6 +8,7 @@ import pytest
 from test_ai_guard import audits, database, spend  # noqa: F401 - the fixture
 
 from dps.agent.guard import AiBudgetExhausted, AiDailyBudgetExhausted, check_budget, guarded
+from dps.models import control_key
 from dps.settings import Settings
 
 NOW = datetime(2026, 11, 24, 15, 0, tzinfo=UTC)
@@ -184,7 +185,7 @@ def test_a_refused_event_is_recorded_and_skipped(client, app, settings):
     assert [e["payload"]["jobType"] for e in received] == ["EXTRACT_AGREEMENT"]
     with app.state.db.session_factory() as s:
         assert s.query(AuditEvent).filter(AuditEvent.action == "EVENT_PUSH_REJECTED").count() == 1
-        assert s.get(PushCursor, "spring").seq > 0  # the cursor moved on
+        assert s.get(PushCursor, control_key(PushCursor, "spring")).seq > 0  # the cursor moved on
 
 
 def test_a_wrong_token_is_never_skipped(client, app, settings):
@@ -204,7 +205,7 @@ def test_a_wrong_token_is_never_skipped(client, app, settings):
     w = Worker(settings, app.state.db.session_factory, core, {})
     assert w.push_events() == 0
     with app.state.db.session_factory() as s:
-        assert s.get(PushCursor, "spring").seq == 0  # waits for the token to be fixed
+        assert s.get(PushCursor, control_key(PushCursor, "spring")).seq == 0  # waits for the token to be fixed
 
 
 # ---------- A2 model pins and every prompt hash

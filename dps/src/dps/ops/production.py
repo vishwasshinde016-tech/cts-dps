@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from dps import jobs
-from dps.models import AiCall, AuditEvent, AuditSeal, Job, Leader, ReviewDecision, TraceEvent, utcnow
+from dps.models import AiCall, AuditEvent, AuditSeal, Job, Leader, ReviewDecision, TraceEvent, control_key, utcnow
 
 GENESIS = "0" * 64
 
@@ -41,7 +41,7 @@ def acquire_leader(db: Session, name: str, holder: str, lease_seconds: int = 60)
     if taken:
         db.commit()
         return True
-    if db.get(Leader, name) is not None:
+    if db.get(Leader, control_key(Leader, name)) is not None:
         db.rollback()
         return False
     try:
@@ -92,7 +92,7 @@ def chain(prev: str, rows: list[str]) -> str:
 
 def seal_day(db: Session, day: date, seals_dir=None) -> AuditSeal:
     """Seals one finished day (idempotent: an existing seal is returned unchanged)."""
-    existing = db.get(AuditSeal, day)
+    existing = db.scalars(select(AuditSeal).where(AuditSeal.day == day)).first()
     if existing is not None:
         return existing
     prev = db.scalars(select(AuditSeal).where(AuditSeal.day < day).order_by(AuditSeal.day.desc())).first()
@@ -160,8 +160,10 @@ def prune_diagnostics(db: Session, days: int) -> None:
         return
     cutoff = utcnow() - timedelta(days=days)
     for model in (AiCall, TraceEvent):
-        oldest = select(model.id).where(model.at < cutoff).order_by(model.at, model.id).limit(500)
-        db.execute(delete(model).where(model.id.in_(oldest)).execution_options(synchronize_session=False))
+        # ids first: MySQL refuses LIMIT inside an IN (...) subquery (error 1235)
+        oldest = db.scalars(select(model.id).where(model.at < cutoff).order_by(model.at, model.id).limit(500)).all()
+        if oldest:
+            db.execute(delete(model).where(model.id.in_(oldest)).execution_options(synchronize_session=False))
     db.commit()
 
 

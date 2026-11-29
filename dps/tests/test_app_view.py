@@ -228,5 +228,7 @@ def test_sentences_the_agent_dismissed_are_warnings_not_covenants():
     dismissed["method"] = "COVERAGE"
     view = valid(app_view(result([dscr(), dismissed]), "LOAN_AGREEMENT"))
     assert [c["fieldId"] for c in view["covenants"]] == ["f-1"]
-    assert {"code": "AI_DISMISSED", "fieldId": "f-9", "message": dismissed["issues"][0]["message"]} in view["warnings"]
+    plain = "A sentence the AI judged not to be a covenant: please check."  # plain words first, then the detail
+    assert {"code": "AI_DISMISSED", "fieldId": "f-9",
+            "message": f"{plain} ({dismissed['issues'][0]['message']})"} in view["warnings"]
     assert view["status"] == "NEEDS_REVIEW"

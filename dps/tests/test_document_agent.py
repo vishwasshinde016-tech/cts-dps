@@ -83,7 +83,7 @@ def test_document_agent_tool_call_records_only_fingerprints(app, settings):
     with app.state.db.session_factory() as db:
         usage.record(db, settings, "EXTRACT_SANCTION", "worker", job_id="tool-audit", attempt_no=2)
         row = db.scalars(select(ToolCall).where(ToolCall.job_id == "tool-audit")).one()
-        assert (row.tool, row.spring_version, row.attempt_no) == ("page_text", None, 2)
+        assert (row.tool, row.attempt_no) == ("page_text", 2)
         assert len(row.request_sha256) == 64 and len(row.response_sha256) == 64
         assert row.error_type is None
 

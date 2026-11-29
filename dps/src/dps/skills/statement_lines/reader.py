@@ -29,7 +29,7 @@ from datetime import date
 from typing import Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import false, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from dps import history, services
@@ -623,13 +623,11 @@ def publish(db: Session, job: Job, result: dict, report_derived: bool = False, f
         kept_user = set()
         for old in db.scalars(select(StatementValue).where(
                 StatementValue.cp_id == cp, StatementValue.as_of_date == doc.as_of_date,
-                StatementValue.key.in_([v.key for v in values]), StatementValue.superseded == false())):
+                StatementValue.key.in_([v.key for v in values]))):
             if old.document_id == doc.id and old.source_type == "USER":
                 kept_user.add(old.key)  # a person's figure for this statement stays
-            elif old.document_id == doc.id:
-                db.delete(old)
             else:
-                old.superseded = True
+                services.retire_value(db, old, actor, keep_in_audit=old.document_id != doc.id)
         db.flush()
         for v in values:
             if v.key in kept_user:

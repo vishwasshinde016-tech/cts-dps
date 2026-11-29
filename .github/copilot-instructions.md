@@ -21,7 +21,7 @@ Follow these steps exactly. Do not improvise other install methods.
    - `.venv-heavy` with Docling for the HEAVY worker (scans, long documents), plus its models (about 2 GB);
    - the PP-OCRv6 OCR model (SHA-256 checked);
    - `.env` from `.env.example`, and a prompt for the Azure OpenAI key;
-   - the database tables (`alembic upgrade head`);
+   - the database tables (CTS's Flyway script V15__dps_schema.sql; locally `Base.metadata.create_all`);
    - a one-document smoke demo.
 
    ```powershell

@@ -566,11 +566,11 @@ def _live_gateway(settings, session_factory=None) -> Gateway:  # pragma: no cove
     def route_paused(name: str) -> bool:
         from sqlalchemy.exc import SQLAlchemyError
 
-        from dps.models import AiRoutePause
+        from dps.models import AiRoutePause, control_key
 
         try:
             with session_factory() as db:
-                return db.get(AiRoutePause, name) is not None
+                return db.get(AiRoutePause, control_key(AiRoutePause, name)) is not None
         except SQLAlchemyError:
             log.warning("AI route state unavailable; temporarily holding route %s", name)
             return True

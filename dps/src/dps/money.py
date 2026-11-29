@@ -115,7 +115,6 @@ SHARED_SYMBOLS: dict[str, tuple[str | None, tuple[str, ...]]] = {
     "R": (None, ("ZAR",)),
     "Fr": (None, ("CHF",)),
 }
-RUPEES = SHARED_SYMBOLS["Rs"][1]
 # '"Dollars" and "$" mean lawful money of Canada' settles it, whatever else the document names.
 _DEFINED_AS = re.compile(r"[\"“](?:\$|Dollars?|¥|Yen)[\"”][^.;]{0,120}?lawful\s+(?:money|currency)\s+of\s+(?:the\s+)?"
                          r"(United\s+States|Canada|Australia|Singapore|Hong\s+Kong|New\s+Zealand|Mexico|Japan|"

@@ -1019,6 +1019,24 @@ ONBOARD_PACKS = {"LOAN_AGREEMENT": "covenants", "SANCTION_LETTER": "sanction", "
 # CTS integration, 23 Nov 2026: one upload for every document type. AUTO classifies like ONBOARD and also reads
 # statements and compliance certificates with their own packs; the classification in the result says what was read.
 AUTO_PACKS = {**ONBOARD_PACKS, "FINANCIAL_STATEMENT": "statement_lines", "COMPLIANCE_CERTIFICATE": "certificate"}
+# CTS's purposes (one API, 29 Nov 2026): onboarding is an agreement or sanction letter, assessment is a statement,
+# certificate or stock statement. A document of another kind is still read, and flagged for the person.
+_ONBOARDING_TYPES = ("LOAN_AGREEMENT", "SANCTION_LETTER", "GUARANTEE", "AMENDED_AND_RESTATED", "TRUST_DEED")
+_ASSESSMENT_PACKS = ("statement_lines", "certificate", "stock_statement")
+
+
+def _wrong_for_purpose(job_type: str, doc_type: str, pack_name: str | None) -> str | None:
+    if pack_name is None:  # not read at all: its own warning says so
+        return None
+    if job_type == "ONBOARD" and doc_type not in _ONBOARDING_TYPES:
+        return (f"uploaded for onboarding, but the document reads as {doc_type}: onboarding takes a loan agreement or "
+                "sanction letter; an amendment or waiver goes against the CP's applied covenants")
+    if job_type == "AUTO" and pack_name not in _ASSESSMENT_PACKS:
+        return (f"uploaded for assessment, but the document reads as {doc_type}: assessment takes a financial "
+                "statement, compliance certificate or stock statement")
+    return None
+
+
 # packs that check the cycle's expectations (period, basis, entity, currency) themselves
 _CHECK_OWN_EXPECTATIONS = ("certificate", "statement_lines")
 
@@ -1083,6 +1101,8 @@ def run_onboard(job: Job, model: dict, gateway=None, db: Session | None = None,
                                        + " once approved"))
     if c.mismatch:
         extra.append(issue("TYPE_MISMATCH", f"chosen {expected}, the document reads as {c.type}"))
+    elif wrong := _wrong_for_purpose(job.job_type, c.type, pack_name):
+        extra.append(issue("TYPE_MISMATCH", wrong))
     if c.disputed:
         extra.append(issue("TYPE_DISPUTED", f"the rules read {c.type}; the Document Agent read {c.disputed}"))
     elif c.uncertain:
@@ -1094,11 +1114,50 @@ def run_onboard(job: Job, model: dict, gateway=None, db: Session | None = None,
                   else obligations.check(ctx, found, c.basis, model))
     extra += mismatches
     result["warnings"] = extra + result["warnings"]
-    if c.mismatch or c.uncertain or mismatches:
+    if c.mismatch or c.uncertain or mismatches or any(w["code"] == "TYPE_MISMATCH" for w in extra):
         result["status"] = "NEEDS_REVIEW"
         result["document"]["route"] = obligations.route_for(extra)
         codes = [w["code"] for w in extra if w["code"] != "REQUIRED_MISSING"]
         result["document"]["reasons"] = codes + result["document"].get("reasons", [])
+    return result
+
+
+# The type a typed job reads (the one API's documentType), as the classifier names it.
+_CHOSEN = {"EXTRACT_AGREEMENT": "LOAN_AGREEMENT", "EXTRACT_SANCTION": "SANCTION_LETTER",
+           "EXTRACT_AMENDMENT": "AMENDMENT", "EXTRACT_WAIVER": "WAIVER_CONSENT",
+           "EXTRACT_STATEMENT": "FINANCIAL_STATEMENT", "EXTRACT_CERTIFICATE": "COMPLIANCE_CERTIFICATE",
+           "EXTRACT_STOCK_STATEMENT": "STOCK_STATEMENT"}
+
+
+def _reads_as(c) -> str:
+    """The classifier's type, with a stock statement named as the one API names it."""
+    return "STOCK_STATEMENT" if c.type == "OTHER_EVIDENCE" and c.evidence_kind == "STOCK_STATEMENT" else c.type
+
+
+def _chosen_type_differs(job: Job, model: dict | None) -> tuple[str | None, object | None]:
+    """A type the person chose is still checked (29 Nov 2026: a stock statement sent as a loan agreement was read with
+    the agreement reader, silently). Rules only, so no model call: flagged only when they are sure (>= 0.8)."""
+    from dps.analyze.classify import COMPATIBLE, MISMATCH_CONFIDENCE, classify
+
+    chosen = _CHOSEN.get(job.job_type)
+    if not chosen or not (model or {}).get("pages"):
+        return None, None
+    c = classify(model)
+    reads = _reads_as(c)
+    if c.type == "UNKNOWN" or c.confidence < MISMATCH_CONFIDENCE or reads in (chosen, *COMPATIBLE.get(chosen, ())):
+        return None, None
+    if chosen == "STOCK_STATEMENT" and c.type == "OTHER_EVIDENCE":
+        return None, None  # a stock statement the rules cannot name more precisely
+    return f"chosen {chosen}, but the document reads as {reads}: check that the right file was sent", c
+
+
+def _flag(result: dict, code: str, message: str) -> dict:
+    """A warning that sends the result to a person."""
+    result["warnings"] = [issue(code, message), *result.get("warnings", [])]
+    result["status"] = "NEEDS_REVIEW"
+    document = result.setdefault("document", {})
+    document["route"] = "NEEDS_REVIEW"
+    document["reasons"] = [code, *document.get("reasons", [])]
     return result
 
 
@@ -1109,5 +1168,21 @@ def run_job(job: Job, model: dict | None, gateway=None, db: Session | None = Non
     if job.job_type in ("ONBOARD", "AUTO"):
         return run_onboard(job, model or {"pages": []}, gateway, db, pipeline_version, scorer_dir, raw,
                            statement_deps)
-    return run(pack_for(job.job_type), job, model, gateway, db, pipeline_version, raw, scorer_dir,
-               statement_deps)
+    ctx = json.loads(job.request_json or "{}").get("context") or {}
+    pack, wrong, c = pack_for(job.job_type), None, None
+    if ctx.get("expectedType"):
+        wrong, c = _chosen_type_differs(job, model)
+    elif job.job_type == "EXTRACT_AMENDMENT" and (model or {}).get("pages"):
+        # an amendment sent without a type may be a waiver: classify, then read it with the right reader
+        from dps.analyze.classify import classify
+
+        c = classify(model, None, gateway)
+        if c.type == "WAIVER_CONSENT":
+            pack = pack_for("EXTRACT_WAIVER")
+        elif c.type not in ("AMENDMENT", "UNKNOWN") and not c.uncertain:
+            wrong = (f"uploaded as an amendment, but the document reads as {_reads_as(c)}: an amendment or waiver "
+                     "changes covenants already applied to the CP")
+    result = run(pack, job, model, gateway, db, pipeline_version, raw, scorer_dir, statement_deps)
+    if c is not None:  # what the document really is, for the screen (documentProfile.documentType)
+        result["classification"] = c.as_result()
+    return _flag(result, "TYPE_MISMATCH", wrong) if wrong else result

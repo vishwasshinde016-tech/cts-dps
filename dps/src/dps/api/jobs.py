@@ -26,7 +26,7 @@ from dps import feed, jobs, results, services
 from dps.api.auth import ADMIN, SERVICE, SUPPORT, require_roles
 from dps.api.deps import DB, User, job_view
 from dps.errors import ApiError, not_found
-from dps.models import Batch, Document, DocumentCpLink, Job, TenantLimit, utcnow
+from dps.models import Batch, Document, DocumentCpLink, Job, TenantLimit, control_key, utcnow
 from dps.settings import Settings, llm_allowed
 
 router = APIRouter()
@@ -624,7 +624,7 @@ def _batch_or_404(db: Session, batch_id: str) -> Batch:
     check before; Phase 1 review, 22 Nov 2026)."""
     from dps.api.access import same_tenant
 
-    batch = db.get(Batch, batch_id)
+    batch = db.get(Batch, control_key(Batch, batch_id))
     if batch is None or not same_tenant(batch.tenant_id):
         raise not_found("Batch")
     return batch
@@ -746,7 +746,7 @@ def ready(request: Request) -> JSONResponse:
             from dps.models import Leader
 
             with request.app.state.db.session_factory() as db:
-                lock = db.get(Leader, "scheduler")
+                lock = db.get(Leader, control_key(Leader, "scheduler"))
             if lock is not None:
                 until = lock.until if lock.until.tzinfo else lock.until.replace(tzinfo=UTC)
                 workers = "UP" if until >= utcnow() else "DOWN"
@@ -834,7 +834,7 @@ def pause_ai_route(route: str, body: RoutePauseRequest, request: Request, db: DB
     settings = _settings(request)
     if len(route) > 64 or route not in Routes.load(settings.ai_routes_file or None, settings.ai_model).routes:
         raise not_found("AI route")
-    current = db.get(AiRoutePause, route)
+    current = db.get(AiRoutePause, control_key(AiRoutePause, route))
     if body.paused and current is None:
         db.add(AiRoutePause(route=route))
     elif not body.paused and current is not None:

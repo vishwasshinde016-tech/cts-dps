@@ -42,8 +42,16 @@ def test_long_amendment_reaches_pages_past_the_previous_limit(monkeypatch):
 
 
 def test_production_starts_in_shadow_unless_another_mode_is_set():
-    assert Settings(env="prod").rollout_default == "SHADOW"
-    assert Settings(env="prod", rollout_default="NORMAL").rollout_default == "NORMAL"
+    mysql = "mysql+pymysql://dps_app:x@db/cov_monitoring"
+    assert Settings(env="prod", database_url=mysql).rollout_default == "SHADOW"
+    assert Settings(env="prod", database_url=mysql, rollout_default="NORMAL").rollout_default == "NORMAL"
+
+
+def test_production_runs_only_on_mysql():
+    import pytest
+
+    with pytest.raises(ValueError, match="CTS MySQL database"):
+        Settings(env="prod", database_url="sqlite:///./dps.db")
 
 
 def test_heartbeat_requires_a_recent_write(settings, tmp_path):

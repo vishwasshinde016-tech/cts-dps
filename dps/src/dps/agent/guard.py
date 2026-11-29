@@ -24,7 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from dps.models import AiCache, AiUsage, AuditEvent, Job, utcnow
+from dps.models import AiCache, AiUsage, AuditEvent, Job, control_key, utcnow
 from dps.ops import observability as obs
 from dps.settings import Settings, llm_allowed
 
@@ -238,7 +238,7 @@ def guarded(completion: Completion, model: str, session_factory: sessionmaker[Se
         key = cache_key(f"{model}|{settings.pipeline_version}", safe)  # a pipeline change never reuses an answer
         with session_factory() as db:
             if settings.ai_cache:
-                hit = db.get(AiCache, key)
+                hit = db.get(AiCache, control_key(AiCache, key))
                 if hit is not None and _expired(hit, settings, clock()):
                     db.delete(hit)
                     db.commit()
@@ -253,13 +253,13 @@ def guarded(completion: Completion, model: str, session_factory: sessionmaker[Se
         answer = completion(safe)
         if settings.ai_cache:
             with session_factory() as db:
-                if db.get(AiCache, key) is None:
+                if db.get(AiCache, control_key(AiCache, key)) is None:
                     db.add(AiCache(key=key, model=model, answer=answer, created_at=clock(), last_used_at=clock()))
                     try:
                         db.commit()
                     except IntegrityError:
                         db.rollback()
-                        if db.get(AiCache, key) is None:
+                        if db.get(AiCache, control_key(AiCache, key)) is None:
                             raise
         return answer
 

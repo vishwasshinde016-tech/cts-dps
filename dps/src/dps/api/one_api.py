@@ -142,6 +142,7 @@ def submit_document(request: Request, response: Response, db: DB, user: User,
     except IntakeError as ex:
         raise ApiError(ex.status, ex.code, ex.message, ex.details) from None
     context = JobContext(tenantId=settings.tenant_id, cpIds=[req.cpId], obligorId=req.obligorId,
+                         expectedType=req.documentType,  # a type the person chose is still checked (runner)
                          borrowerId=req.borrowerId, facilityIds=req.facilityIds, asOfDate=req.asOfDate,
                          basis=req.basis, legalEntity=req.legalEntity, expectedCurrency=req.expectedCurrency,
                          expectedUnits=req.expectedUnits, loanCurrency=loan, fxRates=req.fxRates,
