@@ -55,9 +55,13 @@ def expect(ok: bool, check: str, detail: str = "") -> bool:
 # ---------- HTTP (stdlib only) ----------
 
 def http(method: str, url: str, body: bytes | None = None, headers: dict | None = None, timeout: float = 120):
-    req = urllib.request.Request(url, data=body, method=method, headers=headers or {})
+    if not url.startswith(("http://", "https://")):  # the URLs come from CTS_URL / DPS_URL: never file:// or others
+        raise ValueError(f"not an http(s) URL: {url}")
+    req = urllib.request.Request(url, data=body, method=method, headers=headers or {})  # noqa: S310
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        # only http(s), checked above
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
             raw = r.read()
             return r.status, (json.loads(raw) if raw and "json" in (r.headers.get("Content-Type") or "") else raw)
     except urllib.error.HTTPError as e:
