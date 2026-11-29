@@ -162,11 +162,11 @@ def test_the_covenants_skill_prompt_holds_the_far_section_and_says_when_pages_di
     texts[0] = "FINANCIAL COVENANTS\nThe Borrower shall maintain a Debt Service Coverage Ratio of not less than 1.20."
     texts[35] = "ARTICLE 12 INFORMATION UNDERTAKINGS\nThe Borrower shall deliver audited accounts within 180 days."
     gw = Recorder()
-    result = skills.run(load("covenants"), fake_job("ONBOARD"), model_of(*texts), gw, None)
+    result = skills.run(load("covenants"), fake_job("ONBOARD"), model_of(*texts), gw)
     assert any("<<<page 36>>>" in p and "INFORMATION UNDERTAKINGS" in p for p in gw.prompts)
     assert not [w for w in result["warnings"] if w["code"] == "PAGES_NOT_SENT"]
     many = [("The Borrower shall maintain a ratio of not less than 1.25 times. " * 40)] * 330  # > 12 batches
-    result = skills.run(load("covenants"), fake_job("ONBOARD"), model_of(*many), Recorder(), None)
+    result = skills.run(load("covenants"), fake_job("ONBOARD"), model_of(*many), Recorder())
     assert [w for w in result["warnings"] if w["code"] == "PAGES_NOT_SENT"]
 
 
@@ -235,7 +235,7 @@ def test_coverage_counts_explained_duties_and_lists_the_rest():
 def test_a_covenant_job_reports_coverage_and_a_gap_warning():
     texts = ["NEGATIVE COVENANTS\nThe Borrower shall maintain a Debt Service Coverage Ratio of not less than 1.25 "
              "times.\nThe Borrower shall not permit any change in its business without the consent of the Lender."]
-    result = skills.run(load("covenants"), fake_job("ONBOARD"), model_of(*texts), None, None)
+    result = skills.run(load("covenants"), fake_job("ONBOARD"), model_of(*texts), None)
     cov = result["document"]["coverage"]
     assert cov["dutySentences"] >= 2 and cov["explained"] >= 1
     gaps = [w for w in result["warnings"] if w["code"] == "COVERAGE_GAP"]
@@ -399,7 +399,7 @@ def test_batch_answers_are_merged_once_and_a_spent_budget_stops_the_rest():
 def test_the_covenants_skill_reads_a_long_agreement_in_several_batches():
     duty = "The Borrower shall maintain a ratio of not less than 1.25 times. " * 120
     gw = Recorder()
-    skills.run(load("covenants"), fake_job("ONBOARD"), model_of(*([duty] * 40)), gw, None)
+    skills.run(load("covenants"), fake_job("ONBOARD"), model_of(*([duty] * 40)), gw)
     assert len(gw.prompts) >= 2 and "part 1 of" in gw.prompts[0]
 
 

@@ -8,21 +8,12 @@ from __future__ import annotations
 from datetime import date
 
 from test_phase3_analyze import model_of
-from test_phase4_skills import Tools, fake_job
+from test_phase4_skills import fake_job
 
 from dps.extraction.agreement import extract_terms
 from dps.parse.engine import Page
 from dps.skills import app_formula, load
 from dps.skills import runner as skills
-
-LIBRARY = [
-    {"id": "c-dscr", "name": "Minimum DSCR", "aliases": ["DSCR", "FIN_DSCR"], "metricKeys": ["DSCR"],
-     "expression": "DSCR >= 1.50", "active": True},
-    {"id": "c-icr", "name": "Minimum Interest Coverage", "aliases": ["ICR", "FIN_INTEREST_COVERAGE"],
-     "metricKeys": ["INTEREST_COVER"], "expression": "INTEREST_COVER >= 4.00", "active": True},
-    {"id": "c-tnw", "name": "Minimum Tangible Net Worth", "aliases": ["MIN_TANGIBLE_NET_WORTH"],
-     "metricKeys": ["TANGIBLE_NET_WORTH"], "expression": "TANGIBLE_NET_WORTH >= 45000", "active": True},
-]
 
 
 def cov(metric, op, threshold, unit=None, name=None, **value):
@@ -52,60 +43,22 @@ def test_operators_are_normalised_and_equality_is_double_equals():
     assert f["value"]["expression"] == "DSCR == 2"
 
 
-# ---------- fix 1: the document's threshold, never the library master's
+# ---------- fixes 1 and 2: the document's threshold in DPS's measure codes (DPS asks CTS nothing)
 
-def test_the_formula_carries_the_documents_threshold_not_the_library_master():
+def test_the_formula_carries_the_documents_threshold_in_dps_measure_codes():
     f = cov("DSCR", ">=", 1.25, name="Debt Service Coverage Ratio", code="FIN_DSCR")
-    app_formula.apply([f], LIBRARY)
-    assert f["libraryMatch"]["covenantMasterId"] == "c-dscr"
-    assert f["libraryMatch"]["expression"] == "DSCR >= 1.50"  # the master, for comparison only
+    app_formula.apply([f])
     assert f["value"]["expression"] == "DSCR >= 1.25"  # what the agreement says
-    assert f["value"]["mapping"]["mappable"] is True
+    assert f["value"]["mapping"]["mappable"] is True and "libraryMatch" not in f
+    icr = cov("ICR", ">=", 2.5, name="Interest Coverage Ratio")
+    app_formula.apply([icr])
+    assert icr["value"]["expression"] == "ICR >= 2.5"  # CTS maps ICR to its own measure
 
 
-# ---------- fix 2: the app's measure code; two masters on one measure
-
-def test_the_formula_uses_the_apps_measure_code_from_the_library():
-    f = cov("ICR", ">=", 2.5, name="Interest Coverage Ratio", code="FIN_INTEREST_COVERAGE")
-    app_formula.apply([f], LIBRARY)
-    assert f["libraryMatch"]["covenantMasterId"] == "c-icr"
-    assert f["value"]["expression"] == "INTEREST_COVER >= 2.5"
-    assert f["value"]["mapping"]["measure"] == "INTEREST_COVER"
-
-
-def test_two_library_covenants_on_one_measure_are_resolved_by_name_or_left_to_a_person():
-    library = LIBRARY + [{"id": "c-dsr3", "name": "DSR3", "aliases": None, "metricKeys": ["DSCR"],
-                          "expression": "DSCR > 1.9", "active": True}]
-    named = cov("DSCR", ">=", 1.25, name="Minimum DSCR")
-    app_formula.apply([named], library)
-    assert named["libraryMatch"]["covenantMasterId"] == "c-dscr"  # shares the words of "Minimum DSCR"
-    dsr3 = cov("DSCR", ">=", 1.25, name="Ratio")  # "DSCR" is a word of "Minimum DSCR", none of "DSR3"
-    app_formula.apply([dsr3], library)
-    assert dsr3["libraryMatch"]["covenantMasterId"] == "c-dscr"
-    twins = [{"id": "c-a", "name": "Covenant A", "metricKeys": ["DSCR"]},
-             {"id": "c-b", "name": "Covenant B", "metricKeys": ["DSCR"]}]
-    tie = cov("DSCR", ">=", 1.25, name="Ratio")
-    app_formula.apply([tie], twins)
-    assert tie["libraryMatch"]["covenantMasterId"] is None
-    assert {c["covenantMasterId"] for c in tie["libraryMatch"]["candidates"]} == {"c-a", "c-b"}
-    assert "LIBRARY_AMBIGUOUS" in {i["code"] for i in tie["issues"]}
-
-
-def test_a_library_with_empty_lists_or_no_id_does_not_crash():
-    index = app_formula.library_index([{"id": None, "name": "x"}, {"name": "no id"},
-                                       {"id": "a", "name": "A", "aliases": None, "metricKeys": None}, "junk"])
-    assert sorted(index) == ["a", "~a"]  # the exact key and its loose form
-
-
-def test_a_metric_read_with_connector_words_matches_the_app_code():
-    """Trial of 28 Nov 2026: the document's "Total Debt to EBITDA" is DEBT_TO_EBITDA in DPS, the bank app's library
-    has DEBT_EBITDA ("Total Debt to EBITDA Ceiling"); NET_DEBT_TO_EBITDA is another measure and does not match it."""
-    index = app_formula.library_index([{"id": "m-de", "name": "Total Debt to EBITDA Ceiling",
-                                        "metricKeys": ["DEBT_EBITDA"]}])
-    hit, _ = app_formula.match_library({"name": "Debt to EBITDA", "value": {"metric": "DEBT_TO_EBITDA"}}, index)
-    assert hit["id"] == "m-de"
-    miss, _ = app_formula.match_library({"name": "Leverage", "value": {"metric": "NET_DEBT_TO_EBITDA"}}, index)
-    assert miss is None
+def test_a_reviewers_measure_wins():
+    f = cov("ICR", ">=", 2.5, name="Interest Coverage Ratio")
+    app_formula.build(f, "INTEREST_COVER")
+    assert f["value"]["expression"] == "INTEREST_COVER >= 2.5" and f["value"]["mapping"]["measure"] == "INTEREST_COVER"
 
 
 # ---------- fixes 5 and 6: units
@@ -115,8 +68,9 @@ def test_amounts_are_written_in_inr_crore():
     lakh = cov("MIN_NET_WORTH", ">=", 50, "lakh")
     rupees = cov("MIN_NET_WORTH", ">=", 5_000_000_000, None, currency="INR")
     usd = cov("MIN_NET_WORTH", ">=", 10, "million", currency="USD")
-    app_formula.apply([crore, lakh, rupees, usd], LIBRARY)
-    assert crore["value"]["expression"] == "TANGIBLE_NET_WORTH >= 500" and crore["value"]["mapping"]["unit"] == "INR_CR"
+    app_formula.apply([crore, lakh, rupees, usd])
+    assert crore["value"]["expression"] == "MIN_TANGIBLE_NET_WORTH >= 500"
+    assert crore["value"]["mapping"]["unit"] == "INR_CR"
     assert lakh["value"]["expression"] == "MIN_NET_WORTH >= 0.5"
     assert rupees["value"]["expression"] == "MIN_NET_WORTH >= 500"
     assert usd["value"]["expression"] is None and usd["value"]["mapping"]["mappable"] is False
@@ -164,28 +118,16 @@ def test_conditions_qualifiers_and_another_obligor_make_the_formula_not_mappable
     assert any(n.startswith("BASIS") for n in plain["value"]["mapping"]["notes"])
 
 
-# ---------- fixes 3, 4, 7 end to end (rules, stamp, enrich, then the formula and Java's check)
+# ---------- fixes 3, 4, 7 end to end (rules, stamp, enrich, then the formula)
 
-def test_a_real_run_builds_the_formula_after_the_final_metric_and_checks_it():
+def test_a_real_run_builds_the_formula_after_the_final_metric():
     page = ("21. FINANCIAL COVENANTS\n21.1 The Borrower shall maintain a Debt Service Coverage Ratio of not less "
             "than 1.25 times.\n21.2 The Borrower shall maintain an Interest Coverage Ratio of at least 2.50 times.")
-    tools = Tools()
-    tools.covenant_library = lambda: (LIBRARY, True)
-    result = skills.run(load("covenants"), fake_job("EXTRACT_AGREEMENT"), model_of(page), None, tools)
+    result = skills.run(load("covenants"), fake_job("EXTRACT_AGREEMENT"), model_of(page), None)
     by_metric = {f["value"]["metric"]: f for f in result["fields"] if f["group"] == "FINANCIAL_COVENANT"}
     assert by_metric["DSCR"]["value"]["expression"] == "DSCR >= 1.25"
-    assert by_metric["ICR"]["value"]["expression"] == "INTEREST_COVER >= 2.5"
-    assert ("f", "DSCR >= 1.25") not in tools.validated and any(e == "DSCR >= 1.25" for _, e in tools.validated)
-    assert all("e+" not in (e or "") for _, e in tools.validated)
-
-
-def test_an_invalid_formula_is_not_mappable():
-    tools = Tools(valid=False)
-    tools.covenant_library = lambda: (LIBRARY, True)
-    page = "The Borrower shall maintain a Debt Service Coverage Ratio of not less than 1.25 times."
-    result = skills.run(load("covenants"), fake_job("EXTRACT_AGREEMENT"), model_of(page), None, tools)
-    dscr = next(f for f in result["fields"] if f["value"].get("metric") == "DSCR")
-    assert dscr["value"]["mapping"]["mappable"] is False and "FORMULA_INVALID" in {i["code"] for i in dscr["issues"]}
+    assert by_metric["ICR"]["value"]["expression"] == "ICR >= 2.5"
+    assert all("e+" not in (f["value"]["expression"] or "") for f in by_metric.values())
 
 
 # ---------- fix 9: the agent's operator

@@ -13,7 +13,7 @@ import pytest
 from conftest import h
 from test_flows import FakeParser, StatementDeps, add_document, database, values, xlsx_bytes  # noqa: F401
 from test_phase2_ingest import text_pdf
-from test_phase4_skills import Tools, make_worker, submit
+from test_phase4_skills import make_worker, submit
 
 from dps import jobs
 from dps.models import Document, DocumentCpLink, Job, Run
@@ -157,7 +157,7 @@ def _statement_worker(app, settings, tmp_path):
                          FakeParser([]), True)
 
     def pack_runner(db, job, model, raw):
-        skills.finish(db, job, skills.run_job(job, model, None, Tools(), db, "1", raw, statement_deps=deps))
+        skills.finish(db, job, skills.run_job(job, model, None, db, "1", raw, statement_deps=deps))
 
     return Worker(settings, app.state.db.session_factory, object(), {}, ingestor, {}, None, pack_runner)
 
@@ -239,7 +239,7 @@ def test_auto_for_a_type_dps_does_not_read():
     real = classify_mod.classify
     classify_mod.classify = fake
     try:
-        result = skills.run_job(job, model, None, Tools(), None, "1")
+        result = skills.run_job(job, model, None, None, "1")
     finally:
         classify_mod.classify = real
     assert result["fields"] == [] and result["status"] == "NEEDS_REVIEW"

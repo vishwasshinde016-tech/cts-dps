@@ -15,10 +15,9 @@ from datetime import UTC, date
 from pathlib import Path
 from typing import Annotated, Literal
 
-import httpx
 from fastapi import APIRouter, Header, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, StringConstraints
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -105,6 +104,12 @@ class BaseCovenant(_Strict):
     category: Literal["FINANCIAL", "NON_FINANCIAL"] = "FINANCIAL"
 
 
+# What a statement needs that only CTS knows, sent with the document (DPS asks CTS nothing): the loan currency and
+# the FX rate from each other currency to it ({"AUD": 55.2}: 1 AUD is 55.2 of the loan currency).
+CurrencyCode = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
+FxRates = Annotated[dict[CurrencyCode, PositiveFloat], Field(max_length=50)]
+
+
 class JobContext(_Strict):
     tenantId: str = Field(default="default", max_length=64)  # noqa: N815
     cpIds: list[str] = Field(default_factory=list, max_length=50)  # noqa: N815
@@ -119,6 +124,8 @@ class JobContext(_Strict):
     evidenceType: str | None = Field(default=None, max_length=40)  # noqa: N815
     expectedCurrency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")  # noqa: N815
     expectedUnits: Literal["UNITS", "THOUSAND", "LAKH", "CRORE", "MILLION", "BILLION"] | None = None  # noqa: N815
+    loanCurrency: CurrencyCode | None = None  # noqa: N815
+    fxRates: FxRates | None = None  # noqa: N815
     amendsVersionId: str | None = Field(default=None, max_length=64)  # noqa: N815
     restatesVersionId: str | None = Field(default=None, max_length=64)  # noqa: N815 - WP9 amended and restated
     baseCovenants: list[BaseCovenant] | None = Field(default=None, max_length=500)  # noqa: N815
@@ -747,15 +754,7 @@ def ready(request: Request) -> JSONResponse:
             log.debug("Readiness worker probe failed: %s", type(ex).__name__)
             workers = "UNKNOWN"
     settings = _settings(request)
-    spring = "NOT_CONFIGURED"
-    if settings.core_health_path:
-        from dps.integrations.spring import SpringClient
-
-        with httpx.Client(base_url=settings.core_base_url, timeout=2.0) as client:
-            spring = SpringClient(settings.core_base_url, 2.0, settings.core_service_token,
-                                  client=client).health(settings.core_health_path)
     return JSONResponse({"status": "UP" if up else "DOWN", **checks, "workers": workers,
-                         "spring": spring,
                          "parser": _parser_state(settings.parser_socket),
                          "model": _model_state(request, settings) if checks["database"] == "UP" else "UNKNOWN"},
                         status_code=200 if up else 503)

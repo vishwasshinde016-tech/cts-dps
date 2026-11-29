@@ -195,8 +195,7 @@ def _consistent_covenant(f: dict, change, reviewer: str) -> None:
                             "measure": m.group(1) if m else mapping.get("measure"), "unit": None}
         return
     if any(k in change for k in ("operator", "threshold", "unit", "metric", "schedule")):
-        measure = mapping.get("measure")
-        app_formula.build(f, {"metricKeys": [measure]} if measure else None)
+        app_formula.build(f, mapping.get("measure"))
         value["mapping"]["notes"].append(f"CORRECTED: by {reviewer}"[:200])
 
 
@@ -250,7 +249,7 @@ def _apply(result: dict, d: Decision, reviewer: str) -> tuple[dict | None, dict 
             raise ApiError(400, "VALIDATION_FAILED", f"field {d.fieldId} already exists.")
         new = {"id": d.fieldId, "group": d.group, "name": d.name, "value": d.value,
                "source": {"page": d.page, "quote": None, "bbox": None, "blockId": None, "cellRef": None},
-               "test": None, "libraryMatch": None, "method": "MANUAL", "confidence": 1.0,
+               "test": None, "method": "MANUAL", "confidence": 1.0,
                "signals": {"reviewer": reviewer}, "issues": [], "status": "CONFIRMED"}
         result["fields"].append(new)
         return None, new

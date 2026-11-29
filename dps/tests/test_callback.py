@@ -75,15 +75,15 @@ def test_a_certificate_sent_with_the_one_api_comes_back_with_its_result(client, 
         jsonschema.Draft202012Validator(_schema("event"), registry=_registry()).validate(event)
 
 
-def test_a_big_result_travels_as_its_url_only(client, app, settings, tmp_path):
+def test_the_result_always_travels_in_full(client, app, settings, tmp_path):
+    # the callback is CTS's only way to get the result (architect's flow): never a URL to fetch instead
     upload(client, text_pdf([CERTIFICATE]), certificate_request(), "cert-key-0002")
     received: list = []
     w = run(app, settings, tmp_path, received)
-    settings.events_push_max_result_kb = 0  # nothing fits
     w._push_after = 0
     w.push_events()
     final = next(e for e in events_of(received) if e["type"].startswith("dps.extraction."))
-    assert "result" not in final["payload"] and final["payload"]["resultUrl"]
+    assert final["payload"]["result"]["certificateStatuses"]
 
 
 def test_cts_down_loses_nothing_and_keeps_the_order(client, app, settings, tmp_path):
@@ -120,7 +120,7 @@ def test_a_shadow_job_never_carries_a_result(client, app, settings):
         feed.emit_for_job(s, "dps.extraction.shadow", job, {"resultUrl": "/x"})
         s.commit()
         events, _ = feed.read(s, 0, 50)
-        out = callback.enrich(s, events, "1", 512)
+        out = callback.enrich(s, events, "1")
     shadow = next(e for e in out if e["type"] == "dps.extraction.shadow")
     assert "result" not in shadow["payload"] and shadow["payload"]["clientReference"] == "cts-cert-1"
 

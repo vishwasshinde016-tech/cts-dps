@@ -251,7 +251,7 @@ def test_pack_results_carry_scores_and_reasons(pack_name):
     from dps.skills import runner as skills
 
     text = SANCTION if pack_name == "sanction" else CERTIFICATE
-    result = skills.run(load(pack_name), fake_job("X"), model_of(text), None, None)
+    result = skills.run(load(pack_name), fake_job("X"), model_of(text), None)
     for f in result["fields"]:
         assert f["signals"]["scorer"] == "RULE_TABLE" and isinstance(f["confidence"], float)
         assert "reasons" in f["signals"]

@@ -169,33 +169,6 @@
             }
           }
         },
-        "libraryMatch": {
-          "type": [
-            "object",
-            "null"
-          ],
-          "properties": {
-            "covenantMasterId": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "name": { "type": ["string", "null"], "description": "The library covenant's name" },
-            "candidates": {
-              "type": "array",
-              "description": "When several library covenants fit equally (two masters on the same measure): the choices, for a person (LIBRARY_AMBIGUOUS); covenantMasterId is then null",
-              "items": { "type": "object", "properties": { "covenantMasterId": { "type": "string" }, "name": { "type": ["string", "null"] } } }
-            },
-            "expression": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "The library covenant's own (master) condition, for comparison only. The document's condition is value.expression"
-            }
-          }
-        },
         "method": {
           "type": "string",
           "examples": [

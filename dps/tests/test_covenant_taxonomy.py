@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 from test_jobapi import check
 from test_phase3_analyze import model_of
-from test_phase4_skills import Tools, fake_job
+from test_phase4_skills import fake_job
 from test_recall import Salvage
 
 from dps.skills import load
@@ -239,7 +239,7 @@ def test_an_agreement_job_returns_codes_events_and_the_taxonomy_version_in_a_val
     eod = {"name": "Non-payment", "page": 1, "quote": "fails to pay any amount when due",
            "value": {"metric": "EOD_NON_PAYMENT"}}
     gw = PerPart({"financial": [dscr], "events_of_default": [eod]})
-    result = skills.run(load("covenants"), fake_job("ONBOARD"), model_of(page), gw, Tools())
+    result = skills.run(load("covenants"), fake_job("ONBOARD"), model_of(page), gw)
     check("result", result)
     assert result["pipeline"]["taxonomyVersion"] == tx.get().version
     by_group = {}

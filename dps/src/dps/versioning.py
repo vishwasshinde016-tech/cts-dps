@@ -26,7 +26,7 @@ from pathlib import Path
 PACKAGE = Path(__file__).resolve().parent
 # What decides the result: reading, classification, extraction, skills, the agent, scoring and the result builder.
 SOURCES = ("analyze", "agent", "extraction", "ingest", "parse", "skills", "scoring")
-FILES = ("catalog.py", "language.py", "money.py", "profiles.py", "results.py")
+FILES = ("catalog.py", "language.py", "money.py", "results.py")
 LIBRARIES = ("pypdf", "pdfplumber", "pypdfium2", "pikepdf", "rapidocr_onnxruntime", "docling", "openpyxl", "xlrd",
              "python-docx", "crewai")
 SUFFIXES = {".py", ".yaml", ".yml", ".md", ".json"}

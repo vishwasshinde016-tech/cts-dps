@@ -1,7 +1,8 @@
 """A stored DPS result (dps.result/1.0) in CTS terms (contracts/schemas/app-result.json): the one-API answer.
 
 CTS does all review, so every item says whether a person must check it (needsReview), how sure DPS is and where it
-was read. Nothing is guessed: a value DPS did not read stays null, a library id is given only when DPS matched it.
+was read and who read it. Nothing is guessed: a value DPS did not read stays null. DPS asks CTS nothing: CTS matches
+each covenant to its own library.
 """
 
 from __future__ import annotations
@@ -36,11 +37,22 @@ def _date(value) -> str | None:
     return value if isinstance(value, str) and ISO_DATE.match(value) else None
 
 
+def _read_by(method: str | None) -> str | None:
+    """RULES, AI, RULES_AND_AI or PERSON, from the field's method (RULES+AI_CONFIRMED, AI_RESIDUAL, COVERAGE ...)."""
+    if not method:
+        return None
+    if "+" in method:
+        return "RULES_AND_AI"
+    if method.startswith("AI"):
+        return "AI"
+    return "PERSON" if method == "MANUAL" else "RULES"
+
+
 def _evidence(f: dict) -> dict:
     src = f.get("source") or {}
     sheet, _, cell = (src.get("cellRef") or "").rpartition("!")
     return {"page": src.get("page"), "quote": (src.get("quote") or None) and src["quote"][:2000],
-            "sheet": sheet or None, "cell": cell or None}
+            "sheet": sheet or None, "cell": cell or None, "readBy": _read_by(f.get("method"))}
 
 
 def _needs_review(f: dict) -> bool:
@@ -62,23 +74,18 @@ def _frequency(test: dict | None) -> tuple[str | None, str | None]:
 
 
 def _covenant(f: dict) -> dict:
-    value, library = f.get("value") or {}, f.get("libraryMatch") or {}
+    value = f.get("value") or {}
     # A possible covenant the Document Agent read as a financial test (a metric, an operator, a threshold) is a
     # financial covenant to review, not a qualitative one (big-file run, 29 Nov 2026: a 2.00x coverage ratio went to
     # CTS as NON_FINANCIAL with its quote as the expression)
     financial = f["group"] == "FINANCIAL_COVENANT" or (
         f["group"] == "POSSIBLE_COVENANT" and str(value.get("category") or "").lower() == "financial"
         and bool(value.get("expression")))
-    master = library.get("covenantMasterId")
-    candidates = [{"covenantMasterId": str(c["covenantMasterId"]), "name": c.get("name")}
-                  for c in library.get("candidates") or [] if c.get("covenantMasterId")]
     frequency, cron = _frequency(f.get("test"))
     return {**_item(f), "name": f["name"], "category": "FINANCIAL" if financial else "NON_FINANCIAL",
             "expression": value.get("expression") if financial else ((f.get("source") or {}).get("quote")
                                                                       or f["name"]),
-            "covenantMasterId": str(master) if master else None,
-            "matchStatus": "MATCHED" if master else ("CANDIDATES" if candidates else "NONE"),
-            "candidates": [] if master else candidates, "frequency": frequency, "cron": cron,
+            "frequency": frequency, "cron": cron,
             "startDate": _date((f.get("test") or {}).get("firstTestDate")), "conditionType": None,
             "possible": f["group"] == "POSSIBLE_COVENANT"}
 

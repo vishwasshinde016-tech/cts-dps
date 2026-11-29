@@ -26,7 +26,7 @@ BASE = [{"appliedCovenantId": "AC-11", "name": "Debt Service Coverage Ratio", "o
 
 def test_amendment_uses_spring_approved_covenants():
     job = fake_job("EXTRACT_AMENDMENT", {"baseCovenants": BASE})
-    result = skills.run(load("amendment_diff"), job, model_of(AMENDMENT), None, None)
+    result = skills.run(load("amendment_diff"), job, model_of(AMENDMENT), None)
     changes = {f["value"]["metric"]: f["value"]["change"] for f in result["fields"]}
     assert changes["DSCR"]["type"] == "CHANGE" and changes["DSCR"]["appliedCovenantId"] == "AC-11"
     assert changes["ICR"]["type"] == "DELETE" and changes["ICR"]["appliedCovenantId"] == "AC-12"
@@ -98,7 +98,7 @@ def test_onboard_job_classifies_then_extracts(client, app, settings, tmp_path):
 
     res = client.get(f"/dps/v1/jobs/{agr}/result", headers=SERVICE).json()
     check("result", res)
-    assert res["classification"]["type"] == "LOAN_AGREEMENT" and res["pipeline"]["skillPack"] == "covenants/3.1.0"
+    assert res["classification"]["type"] == "LOAN_AGREEMENT" and res["pipeline"]["skillPack"] == "covenants/3.1.1"
     groups = {f["group"] for f in res["fields"]}
     assert "FINANCIAL_COVENANT" in groups and "SCHEDULE_TERM" in groups
     assert any(i["kind"] == "ISSUER" for i in res["identifiers"])

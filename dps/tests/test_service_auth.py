@@ -83,7 +83,7 @@ def test_incomplete_settings_refused():
         ClientCredentialsToken(TOKEN_URL, "dps-app", "", "api://covenant/.default")
 
 
-def test_core_client_sends_the_oauth_token_and_maps_token_failures_to_core_unavailable():
+def test_the_callback_sends_the_oauth_token_and_maps_token_failures_to_core_unavailable():
     calls: list[str] = []
 
     def core(request: httpx.Request) -> httpx.Response:
@@ -94,14 +94,14 @@ def test_core_client_sends_the_oauth_token_and_maps_token_failures_to_core_unava
                      Clock())
     client = SpringClient("http://core", 1.0, client=httpx.Client(base_url="http://core",
                                                                 transport=httpx.MockTransport(core)), oauth=oauth)
-    assert client.cp_currency("CP-1") == "INR"
+    assert client._request("POST", "/api/v1/dps/callbacks").status_code == 200  # noqa: SLF001
     assert calls == ["Bearer t1"]
 
     broken = provider(token_endpoint([httpx.Response(500)], []), Clock())
     failing = SpringClient("http://core", 1.0, client=httpx.Client(base_url="http://core",
                                                                  transport=httpx.MockTransport(core)), oauth=broken)
     with pytest.raises(SpringUnavailable, match="HTTP 500"):
-        failing._request("GET", "/api/v1/credit-proposals/CP-1/currency")  # noqa: SLF001
+        failing._request("POST", "/api/v1/dps/callbacks")  # noqa: SLF001
 
 
 def test_from_settings_picks_oauth_only_when_configured():

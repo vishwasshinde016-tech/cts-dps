@@ -91,11 +91,10 @@ CURRENCY_AFTER = "(?=" + _AFTER_AMOUNT.pattern + ")"
 CODE_WORDS = r"\b(?:" + "|".join(c.lower() for c in CODES) + r")\b"
 
 
-def detect_currency(text: str | None, extra: list[tuple[str, re.Pattern]] | None = None) -> str | None:
-    """The currency a text names first, or None when it names none (or only "Rs."). ``extra``: the words of the
-    bank's country profiles (dps.profiles.currency_words), so a country added in Core is recognised too."""
+def detect_currency(text: str | None) -> str | None:
+    """The currency a text names first, or None when it names none (or only "Rs.")."""
     best: tuple[int, str] | None = None
-    for code, pattern in [*_CURRENCY_WORDS, *(extra or [])]:
+    for code, pattern in _CURRENCY_WORDS:
         m = pattern.search(text or "")
         if m and (best is None or m.start() < best[0]):
             best = (m.start(), code)

@@ -61,7 +61,6 @@ from dps.language import name as language_name
 from dps.models import Document, Job, StatementValue
 from dps.money import currency_of, detect_currency, money_unit, shared_symbol_currency, to_money_unit
 from dps.parse.engine import ParseError, needs_heavy
-from dps.profiles import LoanProfile
 
 ACTOR = "dps-statement"
 # Holds a person clears outside the statement (an FX rate, a borrower setting, relinking): the statement is read
@@ -98,15 +97,9 @@ class StatementDeps:
     second_reader: Callable[..., SecondReading] | None = None
     entity: str = "STANDALONE"  # DPS_STATEMENT_ENTITY: whose column a spreadsheet is read for
     fiscal_year_end_month: int = 3  # DPS_FISCAL_YEAR_END_MONTH: a statement's months when it does not state them
-    # Money for any country: a CP's loan currency (Core), the bank's FX rate (Core, Settings > FX rates) and the
-    # currency used when Core cannot say (DPS_DEFAULT_CURRENCY). None: every loan is in default_currency.
-    loan_currency: Callable[[str], str | None] | None = None
-    fx_rate: Callable[[str, str, date], float | None] | None = None
+    # Money for any country: the loan currency and FX rates come in the request (context.loanCurrency,
+    # context.fxRates); DPS asks CTS nothing. The currency used when the request does not say (DPS_DEFAULT_CURRENCY).
     default_currency: str = "INR"
-    # What applies to each borrower (Core: country profile and borrower settings; wins over loan_currency, entity
-    # and fiscal_year_end_month) and the currency words of every country profile.
-    loan_profile: Callable[[str], LoanProfile | None] | None = None
-    currency_words: Callable[[], list] | None = None
     # Full review G22: report the figures DPS works out (total debt, EBITDA from its parts, twelve months).
     # Off: Spring's formula engine works them out from the printed figures.
     report_derived_values: bool = False
@@ -373,9 +366,7 @@ class StatementReader:
         from dps.analyze import obligations
         from dps.analyze.classify import sub_attributes
         from dps.analyze.identify import find_identifiers
-        with self._deps.session_factory() as db:
-            job = db.get(Job, self.state.job_id) if self.state.job_id else None
-            ctx = (json.loads(job.request_json or "{}").get("context") or {}) if job is not None else {}
+        ctx = self._context()
         if not any(ctx.get(k) for k in ("asOfDate", "basis", "legalEntity", "expectedCurrency", "expectedUnits")):
             return []
         text = "\n".join(t for t in (self.state.header_text, self.state.page_text or self._raw_text) if t)
@@ -404,64 +395,47 @@ class StatementReader:
             "the AI reader, each found on its page; check every figure before approving"]
         return ai
 
+    def _context(self) -> dict:
+        """The job's request context: everything CTS sent with the document."""
+        with self._deps.session_factory() as db:
+            job = db.get(Job, self.state.job_id) if self.state.job_id else None
+            return (json.loads(job.request_json or "{}").get("context") or {}) if job is not None else {}
+
     def _money(self) -> list[str]:
-        """Money for any country: the loans' currency (all linked CPs must share one), the statement's (what its header
-        names, else the loans') and the bank's FX rate between them on the statement date. Without a rate the
-        statement waits: a figure in one currency is never compared with a limit in another."""
+        """Money for any country: the loan's currency, the statement's (what its header names, else the loan's) and
+        the FX rate between them that CTS sent (context.fxRates). Without a rate the statement waits: a figure in one
+        currency is never compared with a limit in another."""
         with self._deps.session_factory() as db:
             as_of = self._as_of(db.get(Document, self.state.document_id)) or date.today()
         issues = []
         loan = self.state.loan_currency or self._deps.default_currency
-        words = self._deps.currency_words() if self._deps.currency_words else []
-        printed = (detect_currency(self.state.header_text, words)
+        printed = (detect_currency(self.state.header_text)
                    or shared_symbol_currency(self.state.header_text,
                                              "\n".join((self.state.page_text, self._raw_text, self._doc_text)))
                    or loan)
         rate = 1.0
         if printed != loan:
-            got = self._deps.fx_rate(printed, loan, as_of) if self._deps.fx_rate else None
+            got = (self._context().get("fxRates") or {}).get(printed)
             if got:
-                rate = got
+                rate = float(got)
                 self.state.fx_known = True
             else:
                 issues.append(f"CURRENCY_DIFFERS: the statement is in {printed}, the loan in {loan}, and there is no "
-                              f"{printed} to {loan} rate for {as_of.isoformat()}; add it in Settings (FX rates), "
-                              "then submit the statement again")
+                              f"{printed} to {loan} rate for {as_of.isoformat()}; send it in the request "
+                              f"(context.fxRates.{printed}), then submit the statement again")
         self.state.currency, self.state.loan_currency, self.state.fx_rate = printed, loan, rate
         return issues
 
     def _profile(self) -> list[str]:
-        """What applies to the linked borrowers (Core: borrower settings over the country profile): the loan
-        currency, the financial-year end, group or company figures and the number style. Linked loans must agree on
-        all four; a loan whose currency nobody knows (the CP service did not answer) waits."""
-        with self._deps.session_factory() as db:
-            cp_ids = db.get(Document, self.state.document_id).active_cp_ids()
-        d = self._deps
-        default = LoanProfile(d.default_currency, True, d.fiscal_year_end_month, d.entity, "INDIAN")
-        found = {}
-        for cp in cp_ids:
-            p = d.loan_profile(cp) if d.loan_profile else None
-            if p is None:
-                p = LoanProfile((d.loan_currency(cp) if d.loan_currency else None) or d.default_currency, True,
-                                d.fiscal_year_end_month, d.entity, "INDIAN")
-            found[cp] = p
-        first = found[cp_ids[0]] if cp_ids else default
-        issues = []
-        unknown = [cp for cp, p in found.items() if not p.currency_known]
-        if unknown:
-            issues.append(f"LOAN_CURRENCY_UNKNOWN: the CP service did not say the currency of {', '.join(unknown)}; "
-                          "set it on the borrower (Borrower settings) or try again when the CP service answers")
-        if len({p.currency for p in found.values()}) > 1:
-            issues.append("CURRENCY_MIXED: the statement is linked to loans in " + ", ".join(
-                f"{cp} ({p.currency})" for cp, p in found.items()) + "; link it to loans in one currency")
-        if len({(p.fiscal_year_end_month, p.statement_entity) for p in found.values()}) > 1:
-            issues.append("LOANS_DIFFER: the linked borrowers differ in financial-year end or in group or company "
-                          "figures; link the statement to one borrower's loans")
-        self.state.loan_currency = first.currency
-        self.state.fiscal_month = first.fiscal_year_end_month
-        self.state.entity = first.statement_entity
-        self.state.number_style = first.number_style
-        return issues
+        """What applies to the borrower, from the request: the loan currency (context.loanCurrency) and group or company
+        figures (context.basis); the financial-year end and number style are DPS's settings, and the document's own
+        number style wins (_parse_document)."""
+        ctx, d = self._context(), self._deps
+        self.state.loan_currency = ctx.get("loanCurrency") or d.default_currency
+        self.state.fiscal_month = d.fiscal_year_end_month
+        self.state.entity = ctx.get("basis") or d.entity
+        self.state.number_style = "INDIAN"
+        return []
 
     def _set_months(self, values: list[LineValue]) -> None:
         """The months each profit or cash-flow figure covers, from its page; a derived one takes its inputs'."""

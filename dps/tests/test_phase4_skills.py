@@ -17,7 +17,6 @@ from dps import jobs
 from dps.agent.gateway import AiUnavailable
 from dps.ingest.pipeline import Ingestor
 from dps.ingest.store import LocalStore
-from dps.integrations.spring_tools import FormulaCheck
 from dps.models import Job, Run
 from dps.parse import sandbox
 from dps.skills import PACKS, for_job_type, load
@@ -69,29 +68,6 @@ def fake_job(job_type: str, ctx: dict | None = None) -> Job:
                document_version_id="v1", request_json=json.dumps({"context": ctx or {}}))
 
 
-class Tools:
-    def __init__(self, up=True, valid=True):
-        self.up, self.valid, self.validated = up, valid, []
-
-    def covenant_library(self):
-        if not self.up:
-            return [], False
-        return [{"id": "CM-DSCR", "name": "DSCR", "aliases": ["Debt Service Coverage Ratio"], "metricKeys": ["DSCR"],
-                 "expression": None, "active": True}], True
-
-    def lookup_identifiers(self, items, context=None, cid=None):
-        from dps.integrations.spring_tools import LookupMatch
-
-        return {i: LookupMatch(i, self.up, "NONE" if self.up else None, (), None if self.up else "SPRING_UNAVAILABLE")
-                for i, _, _ in items}
-
-    def validate_formulas(self, items, cid=None):
-        self.validated += items
-        return {i: FormulaCheck(i, self.up, self.valid if self.up else None,
-                                () if self.valid else ({"code": "UNKNOWN_METRIC", "message": "bad"},),
-                                None if self.up else "SPRING_UNAVAILABLE") for i, _ in items}
-
-
 def test_every_pack_loads_and_maps_job_types():
     assert {load(n).name for n in PACKS} == set(PACKS)
     assert for_job_type("EXTRACT_SANCTION").name == "sanction"
@@ -103,8 +79,7 @@ def test_every_pack_loads_and_maps_job_types():
 
 
 def test_sanction_pack_reads_terms_covenants_and_schedule():
-    tools = Tools()
-    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of(SANCTION), None, tools)
+    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of(SANCTION), None)
     check("result", result)
     by = {f["name"]: f for f in result["fields"]}
     assert by["SANCTIONED_AMOUNT"]["value"]["amount"] == pytest.approx(255_000_000)
@@ -116,23 +91,13 @@ def test_sanction_pack_reads_terms_covenants_and_schedule():
     assert (deadline["daysAfterPeriodEnd"], deadline["frequency"]) == (180, "YEARLY")
     assert by["REPAYMENT"]["value"]["instalments"] == 28
     covenant = next(f for f in result["fields"] if f["group"] == "FINANCIAL_COVENANT")
-    assert covenant["libraryMatch"]["covenantMasterId"] == "CM-DSCR"
-    assert ("DSCR >= 1.2" in [e for _, e in tools.validated])
-    assert result["pipeline"]["skillPack"] == "sanction/1.0.0"
-
-
-def test_formula_rejected_or_spring_down_goes_to_review():
-    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of(SANCTION), None, Tools(valid=False))
-    cov = next(f for f in result["fields"] if f["group"] == "FINANCIAL_COVENANT")
-    assert cov["status"] == "NEEDS_REVIEW" and "FORMULA_INVALID" in {i["code"] for i in cov["issues"]}
-    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of(SANCTION), None, Tools(up=False))
-    cov = next(f for f in result["fields"] if f["group"] == "FINANCIAL_COVENANT")
-    assert {i["code"] for i in cov["issues"]} >= {"SPRING_UNAVAILABLE"} and result["status"] == "NEEDS_REVIEW"
-    assert "SPRING_UNAVAILABLE" in {w["code"] for w in result["warnings"]}
+    # DPS's own measure code; CTS matches its library itself (DPS asks CTS nothing)
+    assert covenant["value"]["expression"] == "DSCR >= 1.2" and "libraryMatch" not in covenant
+    assert result["pipeline"]["skillPack"] == "sanction/1.0.1"
 
 
 def test_certificate_pack():
-    result = skills.run(load("certificate"), fake_job("EXTRACT_CERTIFICATE"), model_of(CERTIFICATE), None, None)
+    result = skills.run(load("certificate"), fake_job("EXTRACT_CERTIFICATE"), model_of(CERTIFICATE), None)
     check("result", result)
     by = {f["value"]["covenant"]: f["value"] for f in result["fields"]}
     assert by["DSCR"]["figure"] == 1.45 and by["DSCR"]["declaredCompliant"] is True and by["DSCR"]["unit"] == "TIMES"
@@ -140,7 +105,7 @@ def test_certificate_pack():
     assert by["DSCR"]["udin"] == "26123456ABCDEF1234" and by["DSCR"]["signatory"] == "Ravi Kumar"
     assert by["DSCR"]["designation"] == "Partner" and by["DSCR"]["signedOn"] == "2026-05-15"
     assert [w["code"] for w in result["warnings"]] == ["AI_NOT_USED"]  # no model in this test (F12)
-    empty = skills.run(load("certificate"), fake_job("EXTRACT_CERTIFICATE"), model_of("nothing here"), None, None)
+    empty = skills.run(load("certificate"), fake_job("EXTRACT_CERTIFICATE"), model_of("nothing here"), None)
     assert empty["status"] == "NEEDS_REVIEW" and "NOTHING_FOUND" in empty["document"]["reasons"]
 
 
@@ -164,7 +129,7 @@ def test_amendment_pack_against_base():
     assert after == {"DSCR": 1.1, "CURRENT_RATIO": 1.25}
     no_base = rules(model_of(AMENDMENT)["pages"], {})
     assert all(f["status"] == "NEEDS_REVIEW" for f in no_base)
-    result = skills.run(load("amendment_diff"), fake_job("EXTRACT_AMENDMENT"), model_of(AMENDMENT), None, None)
+    result = skills.run(load("amendment_diff"), fake_job("EXTRACT_AMENDMENT"), model_of(AMENDMENT), None)
     check("result", result)
 
 
@@ -203,10 +168,10 @@ def test_commentary_from_manifest_only():
     assert traceable(text, manifest) == [] and check_text(text, manifest) == []
     assert check_text("DSCR was 1.9 and the borrower breached ICR", {"covenants": [{"result": "COMPLIANT"}]})
     raw = json.dumps(manifest).encode()
-    result = skills.run(load("commentary"), fake_job("DRAFT_COMMENTARY"), None, None, None, raw=raw)
+    result = skills.run(load("commentary"), fake_job("DRAFT_COMMENTARY"), None, None, raw=raw)
     check("result", result)
     assert result["commentary"]["method"] == "RULES" and result["status"] == "DONE"
-    bad = skills.run(load("commentary"), fake_job("DRAFT_COMMENTARY"), None, None, None, raw=b"{not json")
+    bad = skills.run(load("commentary"), fake_job("DRAFT_COMMENTARY"), None, None, raw=b"{not json")
     assert bad["warnings"][0]["code"] == "CORRUPT"
 
 
@@ -245,21 +210,21 @@ def test_agent_votes_and_agent_only_fields():
              {"name": "TENOR_MONTHS", "page": 1, "quote": "Tenor: 84 months from the date of first disbursement",
               "value": {"key": "TENOR_MONTHS", "amount": 60}}]
     gw = Gateway(items)
-    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of(SANCTION), gw, None)
+    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of(SANCTION), gw)
     by = {f["name"]: f for f in result["fields"] if f["group"] == "AGREEMENT_TERM"}
     assert by["TENOR_MONTHS"]["status"] == "NEEDS_REVIEW"
     assert by["TENOR_MONTHS"]["issues"][0]["code"] == "MODELS_DISAGREE"
     assert gw.routes[0] == "strong" and "challenger" not in gw.routes
     down = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of(SANCTION),
-                      Gateway(error=AiUnavailable("x")), None)
+                      Gateway(error=AiUnavailable("x")))
     assert down["warnings"][0]["code"] == "AI_UNAVAILABLE"
     ungrounded = Gateway([{**items[0], "quote": "a quote that is not on the page"}])
-    assert skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of(SANCTION), ungrounded,
-                      None)["warnings"][0]["code"] == "AI_UNGROUNDED"  # the quote was not on the page: dropped
+    dropped = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of(SANCTION), ungrounded)
+    assert dropped["warnings"][0]["code"] == "AI_UNGROUNDED"  # the quote was not on the page: dropped
     only = Gateway([{"name": "SECURITY", "page": 1, "quote": "Conditions precedent to first disbursement are listed "
                                                             "in Annexure A.", "value": {"text": "x"}}])
     pages = model_of("Conditions precedent to first disbursement are listed in Annexure A.")
-    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), pages, only, None)
+    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), pages, only)
     assert any(f["method"] == "AI" for f in result["fields"])
 
 
@@ -288,7 +253,7 @@ def make_worker(app, settings, tmp_path):
         sandbox.ParseRequest(req.data, req.fmt, req.sha256, req.version_id, False)), ocr=False)
 
     def pack_runner(db, job, model, raw):
-        skills.finish(db, job, skills.run_job(job, model, None, Tools(), db, "1", raw))
+        skills.finish(db, job, skills.run_job(job, model, None, db, "1", raw))
 
     return Worker(settings, app.state.db.session_factory, object(), {}, ingestor, {}, None, pack_runner)
 
@@ -366,7 +331,7 @@ def test_an_agreement_job_result_gets_schedule_terms(client, app, settings, tmp_
         sandbox.ParseRequest(req.data, req.fmt, req.sha256, req.version_id, False)), ocr=False)
 
     def runner(db, job, model, raw):
-        skills.finish(db, job, skills.run_job(job, model, None, Tools(), db, "1", raw))
+        skills.finish(db, job, skills.run_job(job, model, None, db, "1", raw))
 
     page_models: dict = {}
     Worker(settings, app.state.db.session_factory, object(), {}, ing, page_models, pack_runner=runner).run_once()
@@ -391,7 +356,7 @@ def test_page_image_runs_ask_and_data_values(client, app, settings, tmp_path, mo
         sandbox.ParseRequest(req.data, req.fmt, req.sha256, req.version_id, False)), ocr=False)
 
     def pack_runner(db, job, model, raw):
-        skills.finish(db, job, skills.run(skills.pack_for(job.job_type), job, model, None, None, db, "1", raw))
+        skills.finish(db, job, skills.run(skills.pack_for(job.job_type), job, model, None, db, "1", raw))
 
     Worker(settings, app.state.db.session_factory, object(), {}, ingestor, {}, None, pack_runner).run_once()
     r = client.get("/dps/v1/versions/sv-9/pages/1/image", headers=SERVICE)
@@ -406,7 +371,7 @@ def test_page_image_runs_ask_and_data_values(client, app, settings, tmp_path, mo
     assert client.get("/dps/v1/versions/sv-9/pages/9/image", headers=SERVICE).status_code == 404
     assert client.get("/dps/v1/versions/nope/pages/1/image", headers=SERVICE).status_code == 404
     runs = client.get("/dps/v1/versions/sv-9/runs", headers=SERVICE).json()
-    assert runs["runs"][0]["jobId"] == job_id and runs["runs"][0]["skillPack"] == "sanction/1.0.0"
+    assert runs["runs"][0]["jobId"] == job_id and runs["runs"][0]["skillPack"] == "sanction/1.0.1"
     answer = client.post("/dps/v1/versions/sv-9/ask", json={"question": "What is the tenor of the loan?"},
                          headers=SERVICE).json()
     assert answer["citations"] and answer["citations"][0]["page"] == 1 and answer["grounded"] is True

@@ -131,6 +131,20 @@
             "string",
             "null"
           ]
+        },
+        "readBy": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "RULES",
+            "AI",
+            "RULES_AND_AI",
+            "PERSON",
+            null
+          ],
+          "description": "Who read the value from the document: DPS's rules, the AI, both agreeing, or a person."
         }
       }
     },
@@ -344,8 +358,6 @@
         "name",
         "category",
         "expression",
-        "covenantMasterId",
-        "matchStatus",
         "frequency",
         "cron",
         "startDate",
@@ -367,44 +379,7 @@
             "string",
             "null"
           ],
-          "description": "FINANCIAL: a condition in the CTS formula language over CTS measure codes, validated by CTS when DPS could reach it; NON_FINANCIAL: the instruction text."
-        },
-        "covenantMasterId": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Only when matchStatus is MATCHED; never invented."
-        },
-        "matchStatus": {
-          "type": "string",
-          "enum": [
-            "MATCHED",
-            "CANDIDATES",
-            "NONE"
-          ]
-        },
-        "candidates": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "covenantMasterId",
-              "name"
-            ],
-            "properties": {
-              "covenantMasterId": {
-                "type": "string"
-              },
-              "name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            }
-          }
+          "description": "FINANCIAL: the document's condition in DPS measure codes (metric operator threshold); CTS maps it to its own measure and library covenant. NON_FINANCIAL: the instruction text."
         },
         "frequency": {
           "type": [

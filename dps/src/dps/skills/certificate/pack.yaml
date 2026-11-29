@@ -1,8 +1,8 @@
 name: certificate
-version: 1.0.0
+version: 1.0.1
 job_types: [EXTRACT_CERTIFICATE]
 routes: {extract: strong, images: vision}
-tools: [page_text, search_text, lookup_identifier]
+tools: [page_text, search_text]
 page_selection: {max_pages: 10}
 limits: {max_tool_calls: 4, max_model_turns: 2, max_seconds: 120, token_budget: 60000}
 prompt: prompt.md

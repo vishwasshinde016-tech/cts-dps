@@ -39,7 +39,7 @@ def test_f12_rules_only_says_the_agent_did_not_read():
         id, correlation_id, job_type, document_version_id, tenant_id = "j", None, "ONBOARD", "v", "default"
 
     pages = [{"no": 1, "text": CLEAN[0].text, "quality": 0.95, "sourceMethod": "TEXT"}]
-    _, warnings, _ = _extract(load("covenants"), Job(), {"pages": pages}, {}, None, None, None)
+    _, warnings, _ = _extract(load("covenants"), Job(), {"pages": pages}, {}, None, None)
     assert "AI_NOT_USED" in {w["code"] for w in warnings}
 
 
@@ -369,7 +369,7 @@ def test_f11_a_long_definition_is_read_to_its_end():
     from dps.agent.document_agent import FindDefinitionTool, ToolContext
 
     body = "\"EBITDA\" means operating profit " + "plus an add-back, " * 120 + "less taxes.\n\"Next Term\" means x."
-    tool = FindDefinitionTool(ToolContext([{"no": 1, "text": body}], None, None, None, 5))
+    tool = FindDefinitionTool(ToolContext([{"no": 1, "text": body}], 5))
     out = tool._run("EBITDA")
     assert "less taxes" in out and "Next Term" not in out
 

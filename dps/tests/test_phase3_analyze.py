@@ -32,14 +32,12 @@ from dps.analyze.identify import (
     gstin_valid,
     legibility,
     lei_valid,
-    match,
     name_similarity,
     pan_valid,
     udin_valid,
 )
 from dps.ingest.pipeline import Ingestor
 from dps.ingest.store import LocalStore
-from dps.integrations.spring_tools import LookupMatch
 from dps.models import EventFeed, Job, Run
 from dps.parse import sandbox
 from dps.parse.engine import ParserEngine
@@ -96,25 +94,12 @@ def test_custom_patterns_and_name_similarity():
     assert legibility(model_of("a", "b")) == 0.9 and legibility({"pages": []}) == 0.0
 
 
-def test_matching_reports_status_and_degrades():
+def test_identifiers_are_reported_unmatched_for_cts_to_match():
+    # DPS asks CTS nothing (architect's flow, 29 Nov 2026): every identifier goes out with match status NONE
     found = find_identifiers(model_of("PAN AAPFU0939F and CIN L17110MH1973PLC019786"))
-
-    class Tools:
-        def __init__(self, up):
-            self.up = up
-
-        def lookup_identifiers(self, items, context, cid):
-            if not self.up:
-                return {i: LookupMatch(i, False, code="SPRING_UNAVAILABLE") for i, _, _ in items}
-            return {i: LookupMatch(i, True, "STRONG" if k == "PAN" else "CONFLICT",
-                                   ({"entityType": "BORROWER", "entityId": "B-7"},)) for i, k, _ in items}
-
-    out, warnings = match(found, Tools(True), {"cpIds": ["CP-1"]})
-    status = {i["kind"]: i["match"] for i in out}
-    assert status["PAN"] == {"status": "STRONG", "candidateIds": ["B-7"]} and status["CIN"]["status"] == "CONFLICT"
-    assert warnings == []
-    out, warnings = match(found, Tools(False), None)
-    assert {i["match"]["status"] for i in out} == {"NONE"} and warnings[0]["code"] == "SPRING_UNAVAILABLE"
+    out = [f.as_result() for f in found]
+    assert {i["kind"] for i in out} >= {"PAN", "CIN"}
+    assert {i["match"]["status"] for i in out} == {"NONE"} and all(i["match"]["candidateIds"] == [] for i in out)
 
 
 # ---------- classification ----------
@@ -396,17 +381,12 @@ def test_analyze_job_from_staging_to_event(client, app, settings, tmp_path, canc
     again = client.post("/dps/v1/jobs", json=body, headers={**SERVICE, "Idempotency-Key": "key-analyze-2"})
     assert again.json()["jobId"] == job_id  # same bytes: same ANALYZE job
 
-    class Tools:
-        def lookup_identifiers(self, items, context, cid):
-            return {i: LookupMatch(i, True, "STRONG", ({"entityType": "BORROWER", "entityId": "B-1"},))
-                    for i, _, _ in items}
-
     store = LocalStore(settings.storage_dir, settings.staging_dir, tmp_path / "derived")
     ingestor = Ingestor(store, "1", lambda req, hint: sandbox.parse_in_process(
         sandbox.ParseRequest(req.data, req.fmt, req.sha256, req.version_id, False)), ocr=False)
 
     def analyzer(db, job, model):
-        result = analysis.analyze(model, job, None, Tools(), "1")
+        result = analysis.analyze(model, job, None, "1")
         if cancel_before_finish:
             job.cancel_requested = True
             db.commit()
@@ -428,7 +408,7 @@ def test_analyze_job_from_staging_to_event(client, app, settings, tmp_path, canc
         payload = json.loads(event.payload_json)
         assert payload["type"] == "LOAN_AGREEMENT" and payload["mismatch"] is True
         assert payload["schemaVersion"] == "1.1"
-        assert {"kind": "PAN", "match": "STRONG", "page": 1} in payload["identifiers"]
+        assert {"kind": "PAN", "match": "NONE", "page": 1} in payload["identifiers"]
         assert "AAPFU0939F" not in event.payload_json
         assert not s.scalars(select(EventFeed).where(EventFeed.job_id == job_id,
                                                      EventFeed.type.like("dps.extraction%"))).first()

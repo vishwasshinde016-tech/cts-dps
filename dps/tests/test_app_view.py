@@ -67,26 +67,16 @@ def test_an_agreement_gives_covenants_terms_and_the_profile():
     assert profile["facilityCandidates"] == ["FAC-101"] and profile["currency"] == "INR"
     assert [i["kind"] for i in profile["identifiers"]] == ["BORROWER_NAME", "FACILITY_ID"]
     fin, non = out["covenants"]
-    assert (fin["expression"], fin["covenantMasterId"], fin["matchStatus"]) == ("DSCR >= 1.25", "12", "MATCHED")
+    assert fin["expression"] == "DSCR >= 1.25" and "covenantMasterId" not in fin  # CTS matches its library
     assert (fin["frequency"], fin["cron"], fin["startDate"]) == ("CUSTOM", "0 0 2 1 1,7 ?", "2026-09-30")
     assert fin["needsReview"] is False and fin["evidence"] == {"page": 5, "quote": "quote", "sheet": None,
-                                                                "cell": None}
+                                                                "cell": None, "readBy": "RULES"}
     assert (non["category"], non["expression"]) == ("NON_FINANCIAL", "The Borrower shall not create any security")
-    assert non["covenantMasterId"] is None and non["matchStatus"] == "NONE" and non["frequency"] is None
+    assert non["frequency"] is None
     assert out["scheduleTerms"][0]["kind"] == "REPORTING_DEADLINE"
     assert out["scheduleTerms"][0]["value"] == "within 45 days of each quarter end"
     assert (out["agreementTerms"][0]["key"], out["agreementTerms"][0]["amount"]) == ("SANCTIONED_AMOUNT", 500.0)
     assert out["status"] == "DONE" and out["stockStatement"] is None
-
-
-def test_no_library_id_is_invented():
-    candidates = {"covenantMasterId": None, "name": None,
-                  "candidates": [{"covenantMasterId": "12", "name": "Min DSCR"}, {"covenantMasterId": "13",
-                                                                                  "name": "DSCR floor"}]}
-    out = valid(app_view(result([dscr(library=candidates)]), "LOAN_AGREEMENT"))
-    cov = out["covenants"][0]
-    assert (cov["covenantMasterId"], cov["matchStatus"]) == (None, "CANDIDATES")
-    assert [c["covenantMasterId"] for c in cov["candidates"]] == ["12", "13"]
 
 
 @pytest.mark.parametrize(("change", "why"), [
@@ -152,7 +142,7 @@ def test_a_statement_gives_figures_in_app_measure_codes():
     fig = out["figures"][0]
     assert (fig["key"], fig["value"], fig["unit"], fig["asOfDate"], fig["basis"]) == (
         "EBITDA", 150.5, "INR_CR", "2026-03-31", "CONSOLIDATED")
-    assert fig["evidence"] == {"page": None, "quote": "EBITDA", "sheet": "P&L", "cell": "C12"}
+    assert fig["evidence"] == {"page": None, "quote": "EBITDA", "sheet": "P&L", "cell": "C12", "readBy": "RULES"}
     profile = out["documentProfile"]
     assert profile["reportingPeriod"] == {"from": None, "to": "2026-03-31"}
     assert (profile["currency"], profile["units"]) == ("INR", "CRORE")

@@ -17,7 +17,7 @@ AGREEMENT = """TERM LOAN AGREEMENT
 
 
 def covenants():
-    result = skills.run(load("covenants"), fake_job("EXTRACT_AGREEMENT"), model_of(AGREEMENT), None, None)
+    result = skills.run(load("covenants"), fake_job("EXTRACT_AGREEMENT"), model_of(AGREEMENT), None)
     return {f["value"]["metric"]: f for f in result["fields"] if f["group"] == "FINANCIAL_COVENANT"}
 
 

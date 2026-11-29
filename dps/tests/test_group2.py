@@ -6,14 +6,12 @@ import json
 import os
 from datetime import timedelta
 
-import httpx
 from conftest import h
 from sqlalchemy import select
 from test_jobapi import check
 from test_phase4_skills import fake_job
 
 from dps import feed, jobs
-from dps.integrations.spring import SpringClient
 from dps.models import AiCall, AuditEvent, Job, TraceEvent, utcnow
 from dps.ops.production import prune_diagnostics, scaling
 from dps.settings import Settings
@@ -56,24 +54,6 @@ def test_heartbeat_requires_a_recent_write(settings, tmp_path):
     stale = settings.worker_heartbeat_file.stat().st_mtime - settings.worker_lease_seconds - 10
     os.utime(settings.worker_heartbeat_file, (stale, stale))
     assert not heartbeat_healthy(settings)
-
-
-def test_spring_probe_does_not_determine_dps_readiness(client, settings, monkeypatch):
-    settings.core_health_path = "/actuator/health"
-    monkeypatch.setattr(SpringClient, "health", lambda self, path: "DOWN")
-    response = client.get("/health/ready")
-    assert response.status_code == 200 and response.json()["spring"] == "DOWN"
-
-
-def test_spring_probe_checks_actuator_status():
-    def respond(request):
-        assert request.url.path == "/actuator/health"
-        return httpx.Response(200, json={"status": "UP"})
-
-    with httpx.Client(base_url="http://spring", transport=httpx.MockTransport(respond)) as client:
-        spring = SpringClient("http://spring", 2, client=client)
-        assert spring.health("/actuator/health") == "UP"
-        assert spring.health("https://example.com/actuator/health") == "DOWN"
 
 
 def test_go_live_reads_only_evidence_for_the_running_pipeline(client, settings, tmp_path):

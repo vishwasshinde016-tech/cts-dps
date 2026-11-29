@@ -95,7 +95,7 @@ This example uses placeholders. Replace the digest, size, tenant, identity, and 
 4. Apply approved business changes in CTS under its existing permissions. An HTTP success or DPS `DONE` alone does not authorize a CTS business update. In `SHADOW`, use results for comparison only. In an approved assisted UAT run, verify statement publishing explicitly. Closing a statement can publish confirmed or corrected lines if the period and checks permit. Inspect `published` and `notPublishedReason` when returned.
 5. Add event polling once the single-job path works. `GET /dps/v1/events?after=<savedCursor>&limit=100` returns `events` and `nextCursor`. Persist the cursor after handling events durably and handle repeated events safely. Event push needs a CTS receiver and can be enabled separately.
 
-For the onboarding screen, use DPS `fields[].name` for the label and `source.page` and `source.quote` for evidence. Keep `fields[].id` for sending review decisions. Use `libraryMatch.covenantMasterId` only after CTS confirms the match. Show unmatched items as proposals for review. Validate the extracted `value.expression` in CTS before using it as a condition override. The current CTS wizard calls `/document-ai-recommendations`. Keep that route as the Spring-facing UI endpoint if useful and use the DPS job mapping behind it.
+For the onboarding screen, use DPS `fields[].name` for the label and `source.page` and `source.quote` for evidence. Keep `fields[].id` for sending review decisions. DPS sends no library id: CTS matches each covenant to its own library. Show unmatched items as proposals for review. Validate the extracted `value.expression` in CTS before using it as a condition override. The current CTS wizard calls `/document-ai-recommendations`. Keep that route as the Spring-facing UI endpoint if useful and use the DPS job mapping behind it.
 
 [Result schema](../../../contracts/schemas/result.json) · [Review implementation](../../../dps/src/dps/api/review.py#L278) · [Statement publication on close](../../../dps/src/dps/api/review.py#L424) · [Evidence implementation](../../../dps/src/dps/api/evidence.py#L49)
 
@@ -134,16 +134,12 @@ Use the CTS service identity for the job flow. The global job list and retry end
 
 ### Calls from DPS back to CTS
 
-| Call | Status in the reviewed CTS checkout |
-| --- | --- |
-| `GET /api/v1/credit-proposals/{cpId}` | Present. Reads proposal data. Verify how the deployed CTS gateway and service enforce borrower access. A successful lookup alone is insufficient evidence of a permission check. |
-| `GET /actuator/health` | Default configured DPS probe path. Confirm the actual CTS probe URL and status from inside the DPS deployment. |
-| `POST /api/v1/dps-tools/formulas/validate` | Batch route not found. CTS has the single-item `POST /api/v1/formulas/validate`. DPS falls back to it when the batch route returns 404. Test the permitted call and a real formula against the CTS catalog. |
-| `POST /api/v1/dps-tools/lookups`, `GET /api/v1/dps-tools/covenant-library` | Matching handlers were not found in the local CTS source. Add an adapter or confirm deployed equivalents before depending on automatic identifier matching or library enrichment. |
-| `GET /api/v1/credit-proposals/{cpId}/currency`, `GET /api/v1/credit-proposals/{cpId}/profile`, `GET /api/v1/settings/countries`, `GET /api/v1/fx/convert` | Exact handlers were not found. Confirm where the deployed CTS services provide this data. Wire and test the routes needed for statement and currency workflows. |
-| `POST /api/v1/dps-tools/events` | No receiver found in the reviewed checkout. DPS uses `DPS_EVENTS_PUSH_PATH` when configured. Start with outbound CTS polling. |
-
-[Spring tool contract](../../../contracts/spring-tools.yaml) · [DPS Spring tools client](../../../dps/src/dps/integrations/spring_tools.py) · [DPS Spring client](../../../dps/src/dps/integrations/spring.py)
+Only one (architect's flow, 29 Nov 2026): the signed result callback, `POST /api/v1/dps/callbacks`, when
+`DPS_EVENTS_PUSH_PATH` is set ([contract](../../../contracts/spring-tools.yaml)). DPS no longer calls CTS for the
+covenant library, formula validation, identifier lookups, the CP's currency or profile, country profiles, FX rates,
+CP access or CTS health. What DPS needs comes in the request: `baseCovenants` for amendments and waivers,
+`loanCurrency` and `fxRates` for statements. CTS matches covenants to its library, validates formulas and matches
+identifiers itself.
 
 ## 6. UAT sign-off
 

@@ -20,7 +20,7 @@ component inside the bank's Spring app.
 | [document-set-proposal.md](document-set-proposal.md) | Proposal for the Spring team: reading an agreement with its amendments and waivers as one set (RECONCILE_SET, covenant timeline) |
 | [design.md](design.md) | End-to-end design, v0.6 (17 Nov 2026), including the scaling decision and the Java tools boundary |
 | [../../contracts/dps-jobs-api.yaml](../../contracts/dps-jobs-api.yaml) | The job API the Spring app calls |
-| [../../contracts/spring-tools.yaml](../../contracts/spring-tools.yaml) | The Java business-rule tools the DPS calls in Spring |
+| [../../contracts/spring-tools.yaml](../../contracts/spring-tools.yaml) | The result callback, the only call DPS makes to CTS (29 Nov 2026) |
 | [../../contracts/schemas/](../../contracts/schemas/) | Result, page model, review and compatibility JSON schemas |
 | [runbook.md](runbook.md) | Alerts and first actions, sizing, deploy and rollback, backup and DR, chaos expectations |
 | [go-live.md](go-live.md) | Rollout modes (shadow, assisted, normal), go-live gate, golden set, checklist |
@@ -32,8 +32,8 @@ component inside the bank's Spring app.
 | --- | --- | --- |
 | 1 Contract, job API, queue | Job API, batches, events, queue (priorities, aging, limits, retries, DEAD, cancel) | — |
 | 2 Ingest and page model | DMS store reader with hash check, inspection rules, sandboxed parser (child process or parser container), page models for PDF/XLSX/XLS/CSV/DOCX, segmentation, page images | OCR and layout bake-off on the bank's scans |
-| 3 ANALYZE | Classification by rules with the agent's second opinion (vision for image-only files), identifiers and validators, Spring lookup matching, key pages, cycle checks | Azure deployment names and key |
-| 4 Skill packs | Rule-based generic flow; sanction, certificate, amendment, schedule terms, commentary packs; statement identities; Java formula validation and covenant library | Labelled sanction letters, certificates, amendments for per-pack targets |
+| 3 ANALYZE | Classification by rules with the agent's second opinion (vision for image-only files), identifiers and validators (CTS matches them), key pages, cycle checks | Azure deployment names and key |
+| 4 Skill packs | Rule-based generic flow; sanction, certificate, amendment, schedule terms, commentary packs; statement identities; the formula in DPS measure codes (CTS matches its library and validates) | Labelled sanction letters, certificates, amendments for per-pack targets |
 | 5 Confidence and review | Rule-table and logistic scorers, isotonic calibration, routing, 3% QA sample, review / reclassify APIs, learning queue, AI status contract | 200 labelled fields per type to switch on the logistic scorer |
 | 6 Operations | Hardened compose with parser sidecars, leader lock, audit hash-chain seals, scaling signals, alert rules, runbook, load script, chaos test | Load and soak runs on the target VM, threat model review, DR test, image signing in the bank pipeline |
 | 7 Pilot and go-live | Rollout modes per type, go-live readiness report, model inventory, checklist | Golden set labelling, pilot weeks, sign-offs |

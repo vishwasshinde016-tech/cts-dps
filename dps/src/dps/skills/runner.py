@@ -1,8 +1,8 @@
 """The generic flow (Phase 4): one runner for every skill pack.
 
 1. page model (phase 2) and context; 2. ``pack.rules`` proposals; 3. page selection; 4. the document agent
-(gateway, grounded answers only); 5. voting rules vs agent per field; 6. verify: Java formula validation and covenant
-library (Spring tools) and the pack's cross-checks;
+(gateway, grounded answers only); 5. voting rules vs agent per field; 6. verify: the formula in DPS's measure codes
+and the pack's cross-checks (DPS asks CTS nothing: CTS matches its own library);
 7. route (phase 5 scoring replaces the simple rule here); 8. store the run and emit the event.
 """
 
@@ -148,29 +148,6 @@ def page_accounting(pages: list[dict]) -> dict:
             listed.append({"no": p.get("no"), "state": state, "quality": round(float(p.get("quality", 0.0)), 2)})
     return {"total": len(pages), **{k.lower(): v for k, v in counts.items()},
             "readable": counts["PARSED"] + counts["OCR"], "accounted": len(pages), "notParsed": listed[:200]}
-
-
-def verify_with_spring(fields: list[dict], tools, correlation_id: str | None, as_of=None) -> list[dict]:
-    """Covenant fields: library match, the condition in the bank app's formula language and its validation in Java
-    (batched, one call each). Runs after the taxonomy stamp and the scope enrichment, so the formula is built on the
-    final metric and its mapping sees conditions and scope (CTS integration, 23 Nov 2026; see skills/app_formula)."""
-    from dps.skills import app_formula
-
-    warnings: list[dict] = []
-    covenants = [f for f in fields if f["group"] in COVENANT_GROUPS and isinstance(f.get("value"), dict)]
-    if not covenants:
-        return warnings
-    library: list = []
-    if tools is not None:
-        library, fresh = tools.covenant_library()
-        if not library and not fresh:
-            warnings.append(issue("SPRING_UNAVAILABLE", "covenant library not reached; library matches missing"))
-    app_formula.apply(covenants, library, as_of=as_of)
-    items = [(f["id"], f["value"]["expression"]) for f in covenants if f["value"].get("expression")]
-    if tools is None or not items:
-        return warnings
-    app_formula.record_checks(covenants, tools.validate_formulas(items, correlation_id))
-    return warnings
 
 
 # An amendment's covenants the agent alone read are possible covenants, as an agreement's are: they were all filed as
@@ -589,7 +566,7 @@ def _hold_for_prompt_injection(fields: list[dict], warnings: list[dict]) -> None
                                                             "the document addresses an AI model"))
 
 
-def run(pack: Pack, job: Job, model: dict | None, gateway=None, tools=None, db: Session | None = None,
+def run(pack: Pack, job: Job, model: dict | None, gateway=None, db: Session | None = None,
         pipeline_version: str = "1", raw: bytes | None = None, scorer_dir: str | None = None,
         statement_deps=None) -> dict:
     started = time.monotonic()
@@ -607,7 +584,7 @@ def run(pack: Pack, job: Job, model: dict | None, gateway=None, tools=None, db: 
             elif pack.name == "statement_lines":
                 fields, warnings, extra = _statement(job, db, statement_deps, flagged=bool(flags))
             else:
-                fields, warnings, extra = _extract(pack, job, model or {"pages": []}, ctx, gateway, tools, db)
+                fields, warnings, extra = _extract(pack, job, model or {"pages": []}, ctx, gateway, db)
         finally:
             if gateway is not None:
                 gateway.end_job()
@@ -634,10 +611,10 @@ def run(pack: Pack, job: Job, model: dict | None, gateway=None, tools=None, db: 
         with obs.span("dps.enrich", **{"dps.fields": len(fields)}):
             enrich(fields, (model or {}).get("pages"), ctx)  # WP6: company, facility, conditions, first test date
     if pack.name not in ("commentary", "reconcile_set", "statement_lines"):
-        from dps.skills.app_formula import parse_date
+        from dps.skills import app_formula
 
-        # library match + the bank app's formula, on the final metric and scope (CTS integration, 23 Nov 2026)
-        warnings += verify_with_spring(fields, tools, job.correlation_id, as_of=parse_date(ctx.get("asOfDate")))
+        # the formula, on the final metric and scope (CTS integration, 23 Nov 2026)
+        app_formula.apply(fields, as_of=app_formula.parse_date(ctx.get("asOfDate")))
     if fields and not built:  # phase 5: every field's confidence from the scorer, routed by the pack's thresholds
         from dps.scoring import Scorer
 
@@ -730,7 +707,7 @@ def _extraction_batches(pack: Pack, pages: list[dict], fields: list[dict], max_p
     return (page_batches(selected) if pack.name == "amendment_diff" else [selected]), None
 
 
-def _read_schedule(job: Job, pages: list[dict], fields: list[dict], ctx: dict, gateway, tools,
+def _read_schedule(job: Job, pages: list[dict], fields: list[dict], ctx: dict, gateway,
                    notes: list[dict]) -> tuple[list[dict], list[dict]]:
     """Read calendar clauses, including amendments that only change reporting dates."""
     sched = load("schedule_terms")
@@ -740,14 +717,13 @@ def _read_schedule(job: Job, pages: list[dict], fields: list[dict], ctx: dict, g
         sched_pages = select_pages(pages, sched_fields, KEYWORDS["schedule_terms"],
                                    sched.page_selection.get("max_pages", 20))
         # in batches that each fit one prompt: one prompt left 4 of the 20 schedule pages out (22 Nov 2026)
-        sched_proposals = batched_proposals(sched, gateway, page_batches(sched_pages), notes=notes, spring=tools,
-                                            correlation_id=job.correlation_id, all_pages=pages)
+        sched_proposals = batched_proposals(sched, gateway, page_batches(sched_pages), notes=notes, all_pages=pages)
         sched_fields = _vote_schedule(sched_fields, sched_proposals)
         sched_fields += _agent_only(sched, pages, sched_fields, sched_proposals)
     return sched_fields, sched.checks(sched_fields, {**ctx, "sanctionedAmount": amount})
 
 
-def _extract(pack: Pack, job: Job, model: dict, ctx: dict, gateway, tools, db):
+def _extract(pack: Pack, job: Job, model: dict, ctx: dict, gateway, db):
     pages = model.get("pages", [])
     base_run_id = None
     if pack.name in ("amendment_diff", "waiver"):
@@ -759,18 +735,14 @@ def _extract(pack: Pack, job: Job, model: dict, ctx: dict, gateway, tools, db):
     fields = pack.rules(pages, ctx)
     max_pages = pack.page_selection.get("max_pages", 25)
     batches, page_note = _extraction_batches(pack, pages, fields, max_pages)
-    lookup_ctx = {"cpIds": ctx.get("cpIds") or [], "obligorId": ctx.get("obligorId"),
-                  "facilityIds": ctx.get("facilityIds") or []}
     notes: list[dict] = []
     events = None
     if pack.name == "covenants" and pack.page_selection.get("parts"):  # focused parts, one taxonomy slice each
         from dps.skills.covenants import parts
 
-        proposals, events = parts.read(pack, gateway, batches or [[]], notes=notes, spring=tools,
-                                       correlation_id=job.correlation_id, lookup_context=lookup_ctx, all_pages=pages)
+        proposals, events = parts.read(pack, gateway, batches or [[]], notes=notes, all_pages=pages)
     else:
-        proposals = batched_proposals(pack, gateway, batches or [[]], notes=notes, spring=tools,
-                                      correlation_id=job.correlation_id, lookup_context=lookup_ctx, all_pages=pages)
+        proposals = batched_proposals(pack, gateway, batches or [[]], notes=notes, all_pages=pages)
     if pack.name in ("covenants", "amendment_diff"):  # library metric keys; agreements also drop loan mechanics
         from dps.skills.covenants import names
 
@@ -795,7 +767,7 @@ def _extract(pack: Pack, job: Job, model: dict, ctx: dict, gateway, tools, db):
         warnings.append(issue("UNREADABLE_PAGES", "pages a person must read: " + ", ".join(map(str, unreadable[:30]))
                               + ("; read from their images by the vision model" if seen else "")))
     if pack.name in ("sanction", "covenants", "amendment_diff"):
-        schedule, schedule_warnings = _read_schedule(job, pages, fields, ctx, gateway, tools, notes)
+        schedule, schedule_warnings = _read_schedule(job, pages, fields, ctx, gateway, notes)
         fields += schedule
         warnings += schedule_warnings
     fields = merge_same_sentence(fields)
@@ -847,7 +819,7 @@ def _extract(pack: Pack, job: Job, model: dict, ctx: dict, gateway, tools, db):
     if pack.name == "amendment_diff" and len(pages) > max_pages and gateway is not None:
         count = sum(map(len, batches))
         warnings.append(issue("PAGES_NOT_SENT", f"Amendment prompts included {count} of {len(pages)} pages."))
-    # the library match and the app formula run in run(), after the taxonomy stamp and the scope enrichment
+    # the app formula runs in run(), after the taxonomy stamp and the scope enrichment
     warnings += pack.checks(fields, ctx)
     extra = {}
     if base_run_id:
@@ -1051,12 +1023,12 @@ AUTO_PACKS = {**ONBOARD_PACKS, "FINANCIAL_STATEMENT": "statement_lines", "COMPLI
 _CHECK_OWN_EXPECTATIONS = ("certificate", "statement_lines")
 
 
-def run_onboard(job: Job, model: dict, gateway=None, tools=None, db: Session | None = None,
+def run_onboard(job: Job, model: dict, gateway=None, db: Session | None = None,
                 pipeline_version: str = "1", scorer_dir: str | None = None, raw: bytes | None = None,
                 statement_deps=None) -> dict:
     from dps.analyze import obligations
     from dps.analyze.classify import classify
-    from dps.analyze.identify import find_identifiers, legibility, match, missing_required
+    from dps.analyze.identify import find_identifiers, legibility, missing_required
     from dps.analyze.keypages import key_pages
 
     ctx = json.loads(job.request_json or "{}").get("context") or {}
@@ -1081,21 +1053,18 @@ def run_onboard(job: Job, model: dict, gateway=None, tools=None, db: Session | N
                    "statements, compliance certificates and stock statements: reclassify it if the type is wrong"
                    if auto else
                    f"the document reads as {c.type}; onboarding reads agreements, sanction letters and amendments")
-        result = run(load("covenants"), job, {"pages": []}, None, None, db, pipeline_version)
+        result = run(load("covenants"), job, {"pages": []}, None, db, pipeline_version)
         result["fields"], result["status"] = [], "NEEDS_REVIEW"
         result["warnings"] = [issue(code, message)]
         result["document"] = {"confidence": c.confidence, "route": "NEEDS_REVIEW",
                               "reasons": [code], "pages": page_accounting(model.get("pages", []))}
     else:
-        result = run(load(pack_name), job, model, gateway, tools, db, pipeline_version, raw=raw,
+        result = run(load(pack_name), job, model, gateway, db, pipeline_version, raw=raw,
                      scorer_dir=scorer_dir, statement_deps=statement_deps)
     with obs.span("dps.identify") as id_span:
         found = find_identifiers(model)
-        identifiers, id_warnings = match(found, tools, {"cpIds": ctx.get("cpIds") or [],
-                                                         "obligorId": ctx.get("obligorId"),
-                                                         "facilityIds": ctx.get("facilityIds") or []},
-                                         job.correlation_id)
-        obs.set_attrs(id_span, **{"dps.identifiers": len(identifiers), "dps.warnings": len(id_warnings)})
+        identifiers = [f.as_result() for f in found]  # CTS matches them; DPS asks CTS nothing
+        obs.set_attrs(id_span, **{"dps.identifiers": len(identifiers)})
     result["classification"] = c.as_result()
     if c.evidence_kind:
         result["classification"]["evidenceKind"] = c.evidence_kind
@@ -1106,7 +1075,7 @@ def run_onboard(job: Job, model: dict, gateway=None, tools=None, db: Session | N
         result["restates"] = {"versionId": restates, "evidence": c.evidence[:1]}
     result["legibility"] = legibility(model)
     result["keyPages"] = key_pages(model, c.type)
-    extra = list(id_warnings)
+    extra: list[dict] = []
     if c.type == "AMENDED_AND_RESTATED":
         extra.append(issue("RESTATES", "an amended and restated agreement: its covenants replace those of "
                                        + (f"version {restates}" if restates else "the earlier agreement (version not "
@@ -1121,14 +1090,11 @@ def run_onboard(job: Job, model: dict, gateway=None, tools=None, db: Session | N
     missing = missing_required(c.type, found)
     if missing:
         extra.append(issue("REQUIRED_MISSING", f"{c.type} usually shows: " + ", ".join(missing) + " (not found)"))
-    conflicts = [i for i in identifiers if i["match"]["status"] == "CONFLICT"]
-    if conflicts:
-        extra.append(issue("MAPPING_CONFLICT", f"{len(conflicts)} identifier(s) point to another borrower"))
     mismatches = ([] if pack_name in _CHECK_OWN_EXPECTATIONS  # already checked by the pack: not twice
                   else obligations.check(ctx, found, c.basis, model))
     extra += mismatches
     result["warnings"] = extra + result["warnings"]
-    if c.mismatch or c.uncertain or conflicts or mismatches:
+    if c.mismatch or c.uncertain or mismatches:
         result["status"] = "NEEDS_REVIEW"
         result["document"]["route"] = obligations.route_for(extra)
         codes = [w["code"] for w in extra if w["code"] != "REQUIRED_MISSING"]
@@ -1136,12 +1102,12 @@ def run_onboard(job: Job, model: dict, gateway=None, tools=None, db: Session | N
     return result
 
 
-def run_job(job: Job, model: dict | None, gateway=None, tools=None, db: Session | None = None,
+def run_job(job: Job, model: dict | None, gateway=None, db: Session | None = None,
             pipeline_version: str = "1", raw: bytes | None = None, scorer_dir: str | None = None,
             statement_deps=None) -> dict:
     """The worker's entry point for every job type that reads a document (one pipeline, full review WP7)."""
     if job.job_type in ("ONBOARD", "AUTO"):
-        return run_onboard(job, model or {"pages": []}, gateway, tools, db, pipeline_version, scorer_dir, raw,
+        return run_onboard(job, model or {"pages": []}, gateway, db, pipeline_version, scorer_dir, raw,
                            statement_deps)
-    return run(pack_for(job.job_type), job, model, gateway, tools, db, pipeline_version, raw, scorer_dir,
+    return run(pack_for(job.job_type), job, model, gateway, db, pipeline_version, raw, scorer_dir,
                statement_deps)

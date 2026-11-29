@@ -24,22 +24,6 @@ STATEMENT = (b"Amounts in INR crore\nLine item,FY26,FY25\nEBITDA,120,100\nShort-
              b"Long-term borrowings,250,230\nTotal equity,900,800\nCash and cash equivalents,40,30\n")
 
 
-class Core:
-    """What the statement reader asks Core: the loan's currency, FX rates and the borrower profile."""
-
-    def cp_currency(self, cp):
-        return "INR"
-
-    def fx_rate(self, src, dst, on):
-        return None
-
-    def cp_profile(self, cp):
-        return None
-
-    def country_profiles(self):
-        return []
-
-
 def _worker(app, settings, tmp_path):
     from dps.ingest.pipeline import Ingestor
     from dps.ingest.store import LocalStore
@@ -50,10 +34,10 @@ def _worker(app, settings, tmp_path):
     ingestor = Ingestor(store, "1", lambda req, hint: sandbox.parse_in_process(
         sandbox.ParseRequest(req.data, req.fmt, req.sha256, req.version_id, False)), ocr=False)
     page_models: dict = {}
-    deps = statement_deps(settings.model_copy(update={"ocr_enabled": False}), app.state.db, Core(), page_models)
+    deps = statement_deps(settings.model_copy(update={"ocr_enabled": False}), app.state.db)
 
     def runner(db, job, model, raw):
-        skills.finish(db, job, skills.run_job(job, model, None, None, db, "1", raw, statement_deps=deps))
+        skills.finish(db, job, skills.run_job(job, model, None, db, "1", raw, statement_deps=deps))
 
     return Worker(settings, app.state.db.session_factory, object(), {}, ingestor, page_models, pack_runner=runner)
 

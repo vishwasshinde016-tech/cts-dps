@@ -17,7 +17,7 @@ Copied on 18 Nov 2026 from `Vishwas2311/loan-covenant-platform`, branch `feat/dp
 | Folder | What it is |
 | --- | --- |
 | `dps/` | The service: `src/dps` (code), `tests/`, `migrations/` (database), `Dockerfile`, `pyproject.toml` |
-| `contracts/` | The agreed interfaces: job API, result schema, page-model schema, Spring tools, error codes |
+| `contracts/` | The agreed interfaces: job API, result schema, page-model schema, the result callback to CTS, error codes |
 | `deploy/` | Running on the bank VM: `docker-compose.cts-dps.yml`, alerts, model routes example; `observability/`: Langfuse for traces on a laptop |
 | `docs/cts-dps/` | Design, schema explained, runbook, go-live, model inventory, check against the architect |
 | `golden-set/` | Labelled sample agreements and statements used to measure extraction quality |
@@ -30,7 +30,7 @@ Copied on 18 Nov 2026 from `Vishwas2311/loan-covenant-platform`, branch `feat/dp
 | Python worker polls the job queue | `dps/src/dps/worker.py`, `dps/src/dps/jobs.py` |
 | CrewAI Flow per job, isolated context | `dps/src/dps/flows/skill_job.py` (one pipeline for every job type) |
 | One agent, many skills and tools | `dps/src/dps/agent/document_agent.py`, `dps/src/dps/skills/*/pack.yaml` |
-| Java business rules as Python tools | `dps/src/dps/integrations/spring_tools.py`, `contracts/spring-tools.yaml` |
+| One call in, one callback out: DPS asks CTS nothing | `dps/src/dps/api/one_api.py`, `dps/src/dps/callback.py`, `contracts/spring-tools.yaml` |
 | Schema of the extraction tool | `contracts/schemas/page-model.json`, `contracts/schemas/result.json` |
 | PDF (text or image), Excel, Word | `dps/src/dps/parse/engine.py`, `dps/src/dps/parse/page_model.py` |
 | Data quality, confidence | `dps/src/dps/scoring/`, page `quality` in the page model |

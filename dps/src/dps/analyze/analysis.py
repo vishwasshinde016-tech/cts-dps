@@ -16,14 +16,14 @@ from sqlalchemy.orm import Session
 from dps import feed, jobs
 from dps.analyze import obligations
 from dps.analyze.classify import classify
-from dps.analyze.identify import find_identifiers, legibility, match, missing_required
+from dps.analyze.identify import find_identifiers, legibility, missing_required
 from dps.analyze.keypages import key_pages
 from dps.models import Job, Run
 
 SCHEMA = "dps.result/1.0"
 
 
-def analyze(model: dict, job: Job, gateway=None, tools=None, pipeline_version: str = "1",
+def analyze(model: dict, job: Job, gateway=None, pipeline_version: str = "1",
             loan_account_pattern: str | None = None, facility_pattern: str | None = None) -> dict:
     started = time.monotonic()
     request = json.loads(job.request_json or "{}")
@@ -37,9 +37,8 @@ def analyze(model: dict, job: Job, gateway=None, tools=None, pipeline_version: s
             gateway.end_job()
     classified = time.monotonic()
     found = find_identifiers(model, loan_account_pattern, facility_pattern)
-    lookup_ctx = {"cpIds": ctx.get("cpIds") or [], "obligorId": ctx.get("obligorId"),
-                  "facilityIds": ctx.get("facilityIds") or []}
-    identifiers, warnings = match(found, tools, lookup_ctx, job.correlation_id)
+    identifiers = [f.as_result() for f in found]  # CTS matches them; DPS asks CTS nothing
+    warnings: list[dict] = []
     reasons = []
     if c.mismatch:
         reasons.append(f"TYPE_MISMATCH: chosen {expected}, document reads as {c.type}")
@@ -55,15 +54,11 @@ def analyze(model: dict, job: Job, gateway=None, tools=None, pipeline_version: s
     if missing:  # G3: reported for the reviewer; a missing field is never guessed
         warnings.append({"code": "REQUIRED_MISSING",
                          "message": f"{c.type} usually shows: " + ", ".join(missing) + " (not found)"})
-    conflicts = [i for i in identifiers if i["match"]["status"] == "CONFLICT"]
-    if conflicts:
-        reasons.append(f"MAPPING_CONFLICT: {len(conflicts)} identifier(s) point to another borrower or facility")
-        warnings.append({"code": "MAPPING_CONFLICT", "message": reasons[-1]})
     mismatches = obligations.check(ctx, found, c.basis, model)  # spec Flow 3: what the cycle expects
     for w in mismatches:
         reasons.append(f"{w['code']}: {w['message']}")
     warnings += mismatches
-    flagged = c.mismatch or c.uncertain or bool(conflicts) or bool(mismatches)
+    flagged = c.mismatch or c.uncertain or bool(mismatches)
     route = obligations.route_for(warnings) if flagged else "AUTO_ACCEPTED"
     result = {
         "schema": SCHEMA, "runId": job.id, "jobId": job.id, "jobType": job.job_type,

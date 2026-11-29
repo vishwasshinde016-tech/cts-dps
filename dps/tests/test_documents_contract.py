@@ -32,7 +32,7 @@ def _app_result() -> dict:
             "facilityCandidates": [], "currency": "INR", "units": "CRORE", "issuer": None,
             "missingRequiredFields": []},
         "covenants": [{**_reviewable(), "name": "Minimum DSCR", "category": "FINANCIAL", "expression": "DSCR >= 1.25",
-                       "covenantMasterId": None, "matchStatus": "NONE", "frequency": "CUSTOM",
+                       "frequency": "CUSTOM",
                        "cron": "0 0 2 1 1,7 ?", "startDate": None, "conditionType": "SUBSEQUENT"}],
         "scheduleTerms": [{**_reviewable("t-1"), "kind": "CURE_WINDOW", "value": "30 days", "appliesTo": "f-1"}],
         "agreementTerms": [{**_reviewable("a-1"), "key": "SANCTIONED_AMOUNT", "text": "INR 500 crore", "amount": 500.0,

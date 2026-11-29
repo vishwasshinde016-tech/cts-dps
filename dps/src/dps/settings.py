@@ -37,8 +37,6 @@ class Settings(BaseSettings):
     events_push_path: str = ""
     # One API: the pushed body is signed with this secret (X-DPS-Signature, dps.callback); empty sends no signature.
     events_push_secret: str = ""
-    # One API: a result larger than this travels as payload.resultUrl only (the event stays small).
-    events_push_max_result_kb: int = Field(default=512, ge=16, le=8192)
     scorer_dir: str | None = None
     events_push_batch: int = 50
     ingest_enabled: bool = True
@@ -83,12 +81,11 @@ class Settings(BaseSettings):
     # months) are not reported; Spring's formula engine works them out from the printed figures. On: the old way.
     report_derived_values: bool = False
 
-    # The Spring app (CTS), used for CP ownership checks and the Spring tools (spring-tools.yaml). The DPS_CORE_*
-    # names are kept so existing deployments need no config change.
+    # The Spring app (CTS): DPS's only call to it is the result callback (events_push_path). The DPS_CORE_* names
+    # are kept so existing deployments need no config change.
     core_base_url: str = "http://localhost:9310"
     core_timeout_seconds: float = 5.0
-    core_health_path: str = ""
-    # DPS → Spring calls. Production: client credentials (token refreshed automatically,
+    # The callback's auth. Production: client credentials (token refreshed automatically,
     # wins over core_service_token). A fixed core_service_token expires; empty both: SERVICE dev headers.
     core_token_url: str = ""
     core_client_id: str = ""

@@ -76,13 +76,12 @@ def field_id(pack: str, group: str, name: str, page: int | None, key: str = "") 
 
 def make_field(pack: str, pages: list[dict], group: str, name: str, value: dict, page: int | None, quote: str | None,
                method: str = "RULES", confidence: float | None = 0.85, issues: list | None = None,
-               cell_ref: str | None = None, test: dict | None = None, key: str = "",
-               library: dict | None = None) -> dict:
+               cell_ref: str | None = None, test: dict | None = None, key: str = "") -> dict:
     block, bbox = locate(pages, page, quote)
     return {"id": field_id(pack, group, name, page, key), "group": group, "name": name, "value": value,
             "source": {"page": page, "quote": (quote or "")[:500] or None, "bbox": bbox, "blockId": block,
                        "cellRef": cell_ref},
-            "test": test, "libraryMatch": library, "method": method,
+            "test": test, "method": method,
             "confidence": None if confidence is None else round(float(confidence), 3), "signals": None,
             "issues": list(issues or []), "status": "AUTO_ACCEPTED"}
 
@@ -145,8 +144,7 @@ def prompt_for(pack, pages: list[dict], extra: str = "", notes: list | None = No
 UNGROUNDED_PREFIX = "quote not on page"
 
 
-def agent_proposals(pack, gateway, pages: list[dict], extra: str = "", route: str | None = None, spring=None,
-                    correlation_id: str | None = None, lookup_context: dict | None = None,
+def agent_proposals(pack, gateway, pages: list[dict], extra: str = "", route: str | None = None,
                     notes: list | None = None, all_pages: list[dict] | None = None) -> list[dict] | None:
     """The Document Agent's grounded proposals ({name, value, page, quote}); None when no model is available.
 
@@ -190,8 +188,8 @@ def agent_proposals(pack, gateway, pages: list[dict], extra: str = "", route: st
             from dps.agent import document_agent
 
             try:
-                answer, ctx = document_agent.read(pack, gateway, pages, messages[0]["content"], route, spring,
-                                                  correlation_id, lookup_context, check, all_pages=every)
+                answer, ctx = document_agent.read(pack, gateway, pages, messages[0]["content"], route, check,
+                                                  all_pages=every)
                 log.info("%s agent read with %d tool call(s): %s", pack.name, ctx.used, ",".join(ctx.calls))
             except (GatewayError, JobCancelled):
                 raise
