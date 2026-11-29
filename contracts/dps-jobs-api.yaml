@@ -29,6 +29,55 @@ tags:
   - name: compatibility
     description: "Endpoints the bank app already calls on external services, served by DPS with the same request and response bodies. Unlike the services they replace, they need DPS's service token (Authorization Bearer, role SERVICE); the bank app's DataApiClient and AiStatusRecommender must send it."
 paths:
+  /dps/v1/documents:
+    post:
+      tags: [jobs]
+      operationId: submitDocument
+      x-phase: 8
+      summary: The one API for CTS - send a document, get the finished result once by callback
+      description: >-
+        Multipart upload: part `file` is the document, part `request` is document-request.json. DPS checks the file
+        (size, real type, encryption, macros), stores it once by SHA-256, picks the job type from purpose and
+        documentType and queues it. The finished output (schemas/app-result.json) is sent once to the CTS callback
+        (event payload.result); GET /dps/v1/jobs/{jobId}/result stays available. Same Idempotency-Key with the same
+        file and request returns the first job (200, duplicate true).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CorrelationId"
+        - $ref: "#/components/parameters/ActingUser"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, request]
+              properties:
+                file: { type: string, format: binary, description: "PDF, DOCX, XLSX, XLS, CSV, PNG or JPEG" }
+                request: { $ref: "schemas/document-request.json" }
+            encoding:
+              request: { contentType: application/json }
+      responses:
+        "202":
+          description: Document stored and job queued
+          headers:
+            Location: { schema: { type: string }, description: URL of the job }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DocumentAccepted" }
+        "200":
+          description: Same Idempotency-Key, same file and request seen before; the existing job
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DocumentAccepted" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RetryLater" }
+
   /dps/v1/jobs:
     post:
       tags: [jobs]
@@ -798,6 +847,19 @@ components:
         jobId: { type: string }
         status: { type: string }
         duplicate: { type: boolean, description: "true when an earlier identical request is returned" }
+        links:
+          type: object
+          required: [self, result]
+          properties: { self: { type: string }, result: { type: string } }
+    DocumentAccepted:
+      type: object
+      required: [jobId, documentVersionId, status, duplicate, clientReference, links]
+      properties:
+        jobId: { type: string }
+        documentVersionId: { type: string, description: "DPS version id of the stored file" }
+        status: { type: string }
+        duplicate: { type: boolean, description: "true when an earlier identical request is returned" }
+        clientReference: { type: string, description: "As sent in request.clientReference" }
         links:
           type: object
           required: [self, result]

@@ -48,7 +48,11 @@ def install(app: FastAPI) -> None:
 
     @app.exception_handler(ApiError)
     async def _api_error(_: Request, exc: ApiError) -> JSONResponse:
-        return JSONResponse(status_code=exc.status, content=envelope(exc.code, exc.message, exc.details))
+        wait = exc.details.get("retryAfterSeconds")  # the contract's RetryLater response carries the header too
+        headers = {"Retry-After": str(int(wait))} if exc.status in (429, 503) and isinstance(wait, int | float) \
+            else None
+        return JSONResponse(status_code=exc.status, content=envelope(exc.code, exc.message, exc.details),
+                            headers=headers)
 
     @app.exception_handler(RequestValidationError)
     async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:

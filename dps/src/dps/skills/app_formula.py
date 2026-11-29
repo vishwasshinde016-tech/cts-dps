@@ -168,6 +168,14 @@ def _norm(text) -> str:
     return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
 
 
+_CONNECTORS = {"to", "of", "and", "the"}
+
+
+def _loose(text) -> str:
+    """The key without connector words: DEBT_TO_EBITDA and DEBT_EBITDA (the bank app's code) are the same measure."""
+    return "".join(w for w in re.findall(r"[a-z0-9]+", str(text or "").lower()) if w not in _CONNECTORS)
+
+
 def library_index(items: list) -> dict[str, list[dict]]:
     """key -> library items (each once). Keys: name, aliases, metricKeys. Items without an id are skipped; null lists
     are empty lists (the app's JSON may send them)."""
@@ -177,9 +185,9 @@ def library_index(items: list) -> dict[str, list[dict]]:
             continue
         keys = [item.get("name"), *(item.get("aliases") or []), *(item.get("metricKeys") or [])]
         for key in keys:
-            k = _norm(key)
-            if k and all(x["id"] != item["id"] for x in index.get(k, [])):
-                index.setdefault(k, []).append(item)
+            for k in {_norm(key), "~" + _loose(key)}:  # "~": the loose form, looked up only after the exact one
+                if k.strip("~") and all(x["id"] != item["id"] for x in index.get(k, [])):
+                    index.setdefault(k, []).append(item)
     return index
 
 
@@ -194,8 +202,9 @@ def match_library(f: dict, index: dict[str, list[dict]]) -> tuple[dict | None, l
     left to a person."""
     value = f.get("value") or {}
     keys = [value.get("code"), value.get("metric"), *(value.get("alsoCodes") or []), f.get("name")]
-    for key in keys:
-        found = index.get(_norm(key)) if key else None
+    lookups = [_norm(k) for k in keys if k] + ["~" + _loose(k) for k in keys if k]
+    for key in lookups:
+        found = index.get(key) if key.strip("~") else None
         if not found:
             continue
         if len(found) == 1:

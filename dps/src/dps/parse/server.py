@@ -57,8 +57,11 @@ def handle(header: dict, body: bytes, pool: str, parser=None) -> dict:
                                bool(header.get("ocr", True)), pool == "HEAVY", header.get("statement"))
     try:
         target = header.get("target", "parse") if os.environ.get("DPS_PARSER_TEST") else "parse"
-        model = (parser.parse(req, header.get("pagesHint"), target=target) if parser else
-                 sandbox.run(req, sandbox.Limits.for_pool(pool), header.get("pagesHint"), target=target))
+        if parser is not None:  # a long PDF in ranges over the free children (sandbox.in_ranges)
+            read = sandbox.in_ranges(lambda r, hint: parser.parse(r, hint, target=target), getattr(parser, "size", 1))
+            model = read(req, header.get("pagesHint"))
+        else:
+            model = sandbox.run(req, sandbox.Limits.for_pool(pool), header.get("pagesHint"), target=target)
     except InspectionFailed as ex:
         return {"error": ex.code, "message": str(ex)}
     except sandbox.SandboxError as ex:
@@ -119,7 +122,11 @@ def serve(path: str, pool: str = "STANDARD") -> None:  # pragma: no cover - long
     server.pool = pool  # type: ignore[attr-defined]
     os.chmod(path, 0o600)  # parser and worker run as the same uid 10001
     log.info("dps parser listening on %s (%s pool)", path, pool)
-    server.parser = sandbox.WarmParser(sandbox.Limits.for_pool(pool))  # type: ignore[attr-defined]
+    # DPS_PARSER_CHILDREN warm children (default 1): the jobs of a worker and the page ranges of a long PDF are read
+    # at the same time (big-file run, 29 Nov 2026: with one child every parse waits for the one before it). Give the
+    # container one CPU and the pool's memory limit (2 GB STANDARD, 6 GB HEAVY) per child before raising it.
+    children = int(os.environ.get("DPS_PARSER_CHILDREN") or 1)
+    server.parser = sandbox.WarmPool(sandbox.Limits.for_pool(pool), max(1, children))  # type: ignore[attr-defined]
     try:
         server.serve_forever()
     finally:

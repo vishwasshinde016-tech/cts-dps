@@ -162,15 +162,18 @@ class ParserEngine:
     def __init__(self, ocr: OcrBackend | None = None) -> None:
         self._ocr = ocr
 
-    def parse(self, pdf_bytes: bytes) -> list[Page]:
+    def parse(self, pdf_bytes: bytes, pages_range: tuple[int, int] | None = None) -> list[Page]:
+        """Every page, or only pages ``first``..``last`` (1-based) of ``pages_range``: a long PDF is read in ranges
+        at the same time (``dps.ingest.pipeline``), each page exactly as when the whole file is read."""
+        start, stop = pages_range or (1, None)
         try:
             reader = PdfReader(io.BytesIO(pdf_bytes))
-            raw_pages = [(p.extract_text() or "", p) for p in reader.pages]
+            raw_pages = [(p.extract_text() or "", p) for p in reader.pages[start - 1:stop]]
         except Exception as ex:  # pypdf raises many types for corrupt input
             raise ParseError(f"Unreadable PDF: {type(ex).__name__}") from ex
 
         pages: list[Page] = []
-        for i, (text, page) in enumerate(raw_pages):
+        for i, (text, page) in enumerate(raw_pages, start=start - 1):
             if len(re.findall(r"\w", text)) >= MIN_TEXT_CHARS:
                 pages.append(Page(i + 1, text, "TEXT", text_quality(text)))
             elif _is_blank(page):
@@ -183,16 +186,18 @@ class ParserEngine:
         return pages
 
     def ocr_poor_pages(self, pdf_bytes: bytes, pages: list[Page], numbers: list[int]) -> list[Page]:
-        """These pages read by OCR as well; the OCR reading replaces a page only when it reads better."""
+        """These pages read by OCR as well; the OCR reading replaces a page only when it reads better. ``pages``
+        may be a range of a long PDF: it starts at its first page's number."""
         if self._ocr is None or not numbers:
             return pages
         out = list(pages)
+        start = out[0].no if out else 1
         for no in numbers:
-            current = out[no - 1]
+            current = out[no - start]
             read = self._ocr_or_empty(pdf_bytes, no - 1, current.text)
             if read.method == "OCR" and read.quality > current.quality and \
                     len(re.findall(r"\w", read.text)) > len(re.findall(r"\w", current.text)):
-                out[no - 1] = read
+                out[no - start] = read
         return out
 
     def _ocr_or_empty(self, pdf_bytes: bytes, index: int, native: str) -> Page:
@@ -260,8 +265,9 @@ class HeavyEngine:
     def __init__(self, fast: ParserEngine, convert, chunk: int = DOCLING_CHUNK_PAGES) -> None:
         self._fast, self._convert, self._chunk = fast, convert, chunk
 
-    def parse(self, pdf_bytes: bytes) -> list[Page]:
-        pages = self._fast.parse(pdf_bytes)
+    def parse(self, pdf_bytes: bytes, pages_range: tuple[int, int] | None = None) -> list[Page]:
+        pages = self._fast.parse(pdf_bytes, pages_range) if pages_range else self._fast.parse(pdf_bytes)
+        start = pages[0].no if pages else 1
         poor = [p.no for p in pages if p.method != "BLANK" and p.quality < HEAVY_THRESHOLD]
         runs = page_runs(poor, self._chunk)
         failed: list[int] = []
@@ -275,7 +281,7 @@ class HeavyEngine:
             for no in range(first, last + 1):
                 text = texts.get(no, "")
                 if text.strip():
-                    pages[no - 1] = Page(no, text, "DOCLING", max(text_quality(text), HEAVY_THRESHOLD))
+                    pages[no - start] = Page(no, text, "DOCLING", max(text_quality(text), HEAVY_THRESHOLD))
                 else:
                     failed.append(no)
         # Where Docling failed (not installed, models missing, a crash), OCR reads the page rather than leaving it

@@ -483,7 +483,11 @@ def test_g12_the_old_upload_routes_do_not_exist(settings):
     from dps.main import create_app
 
     off = TestClient(create_app(settings, create_schema=True))
-    assert off.post("/dps/v1/documents", headers={"X-User": "rm", "X-Roles": "RM"}).status_code == 404
+    # Since 28 Nov 2026 POST /dps/v1/documents is the one API for the CTS service; a person still cannot upload.
+    refused = off.post("/dps/v1/documents", headers={"X-User": "rm", "X-Roles": "RM", "Idempotency-Key": "g12-key-1"},
+                       files={"file": ("a.pdf", b"%PDF-1.4 x", "application/pdf")},
+                       data={"request": '{"purpose":"ONBOARDING","cpId":"CP-1","clientReference":"g12"}'})
+    assert refused.status_code == 403
     assert off.get("/health").status_code == 200 and off.get("/health/ready").status_code == 200
 
 

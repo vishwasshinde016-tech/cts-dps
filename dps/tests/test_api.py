@@ -40,8 +40,9 @@ def test_requires_identity(client):
 
 
 def test_the_old_covenexa_routes_are_gone(client):
-    """G12: in CTS the DMS uploads and Spring approves; DPS has no upload, publish or spread of its own."""
-    for method, path in (("POST", "/dps/v1/documents"), ("GET", "/dps/v1/documents?cpId=CP-1"),
+    """G12: DPS has no upload, publish or spread of its own for people. Since 28 Nov 2026 the CTS service (only)
+    sends files to POST /dps/v1/documents, the one API (test_documents_api: an RM is refused)."""
+    for method, path in (("GET", "/dps/v1/documents?cpId=CP-1"),
                          ("POST", "/dps/v1/values"), ("POST", "/dps/v1/ask"), ("GET", "/dps/v1/catalog"),
                          ("PATCH", "/dps/v1/terms/t1"), ("POST", "/dps/v1/recommendations")):
         assert client.request(method, path, headers=h()).status_code in (404, 405), path

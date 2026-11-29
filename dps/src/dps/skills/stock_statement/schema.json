@@ -1,0 +1,10 @@
+{"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {
+  "type": "object", "required": ["name", "value", "page", "quote"],
+  "properties": {"name": {"enum": ["RAW_MATERIALS", "WORK_IN_PROGRESS", "FINISHED_GOODS", "STOCK_IN_TRANSIT",
+      "TOTAL_STOCK", "RECEIVABLES_UPTO_90_DAYS", "RECEIVABLES_OVER_90_DAYS", "RECEIVABLES_TOTAL", "TRADE_CREDITORS",
+      "MARGIN_STOCK_PCT", "MARGIN_RECEIVABLES_PCT", "DRAWING_POWER", "SANCTIONED_LIMIT", "OUTSTANDING",
+      "DP_SHORTFALL"]},
+    "page": {"type": ["integer", "null"]}, "quote": {"type": ["string", "null"]},
+    "value": {"type": "object", "required": ["amount"], "properties": {
+      "amount": {"type": ["number", "null"]}, "unit": {"type": ["string", "null"]},
+      "asOfDate": {"type": ["string", "null"]}}}}}}}}

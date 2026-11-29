@@ -17,7 +17,7 @@ import yaml
 
 SKILLS_DIR = Path(__file__).resolve().parent
 PACKS = ("covenants", "schedule_terms", "amendment_diff", "sanction", "statement_lines", "certificate", "commentary",
-         "waiver", "reconcile_set")
+         "waiver", "reconcile_set", "stock_statement")
 
 
 @dataclass(frozen=True)
@@ -61,11 +61,13 @@ def _rules_module(name: str):
     from dps.skills.sanction import rules as sanction
     from dps.skills.schedule_terms import rules as schedule_terms
     from dps.skills.statement_lines import rules as statement_lines
+    from dps.skills.stock_statement import rules as stock_statement
     from dps.skills.waiver import rules as waiver
 
     return {"amendment_diff": amendment_diff, "certificate": certificate, "commentary": commentary,
             "covenants": covenants, "sanction": sanction, "schedule_terms": schedule_terms,
-            "statement_lines": statement_lines, "waiver": waiver, "reconcile_set": reconcile_set}[name]
+            "statement_lines": statement_lines, "waiver": waiver, "reconcile_set": reconcile_set,
+            "stock_statement": stock_statement}[name]
 
 
 @cache

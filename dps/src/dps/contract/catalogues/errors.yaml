@@ -26,6 +26,11 @@ errors:
   - { code: REVISION_CHANGED, class: REQUEST, http: 409, retry: false, message: "Someone else saved a review of this result. Reload and review again." }
   - { code: QUEUE_FULL, class: REQUEST, http: 429, retry: true, message: "Too many jobs are waiting. Try again later." }
   - { code: BATCH_TOO_LARGE, class: REQUEST, http: 400, retry: false, message: "The batch has too many items." }
+  # --- one API (POST /dps/v1/documents): the file is checked before any job exists ---
+  - { code: FILE_TOO_LARGE, class: REQUEST, http: 413, retry: false, message: "The file is larger than allowed. Split it and send the parts." }
+  - { code: EMPTY_FILE, class: REQUEST, http: 400, retry: false, message: "The file is empty." }
+  - { code: FILE_REFUSED, class: SECURITY, http: 422, retry: false, message: "The file was refused. details.reason says why (TYPE_SPOOFED, ENCRYPTED, MACRO_PRESENT, UNSAFE_CONTENT, CORRUPT)." }
+  - { code: USER_QUEUE_FULL, class: REQUEST, http: 429, retry: true, message: "You have too many documents waiting. Try again when some have finished." }
   - { code: BUSY_RETRY, class: TRANSIENT, http: 503, retry: true, message: "The service is busy. Try again in a moment." }
   # --- security (no parsing; the DMS is asked to quarantine) ---
   - { code: TYPE_SPOOFED, class: SECURITY, http: null, retry: false, message: "The file is not what its name says. Upload the real file." }
@@ -121,6 +126,10 @@ errors:
   - { code: SAME_SENTENCE, class: QUALITY, http: null, retry: false, message: "Several readings of the same sentence were merged into this value; the other codes are listed." }
   - { code: READ_FROM_IMAGE, class: QUALITY, http: null, retry: false, message: "This value was read from a page image; please confirm it." }
   - { code: NOT_GROUNDED, class: QUALITY, http: null, retry: false, message: "The value was not found on its page." }
+  - { code: DP_MISMATCH, class: QUALITY, http: null, retry: false, message: "The drawing power printed differs from the one recomputed from stock, creditors, receivables and margins." }
+  - { code: DP_NOT_RECOMPUTED, class: QUALITY, http: null, retry: false, message: "The drawing power could not be recomputed; total stock, receivables up to 90 days and both margins are needed." }
+  - { code: SHORTFALL_MISMATCH, class: QUALITY, http: null, retry: false, message: "The shortfall printed differs from outstanding minus the lower of drawing power and limit." }
+  - { code: UNITS_NOT_STATED, class: QUALITY, http: null, retry: false, message: "The statement does not say its currency or scale (lakh, crore ...); please set them." }
   - { code: TOTALS_DO_NOT_ADD, class: QUALITY, http: null, retry: false, message: "The totals do not add up; please check the figures." }
   - { code: MAPPING_CONFLICT, class: QUALITY, http: null, retry: false, message: "The document names a different borrower or facility." }
   - { code: ENTITY_DIFFERS, class: QUALITY, http: null, retry: false, message: "The covenant is tested on a different basis than the statements." }

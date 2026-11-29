@@ -1,0 +1,12 @@
+name: stock_statement
+version: 1.0.0
+# One API (28 Nov 2026): the monthly stock and book-debt statement a borrower sends for its drawing power. Rules read
+# the labelled amounts (spreadsheet rows, PDF lines); the Document Agent only adds what the rules could not place.
+job_types: [EXTRACT_STOCK_STATEMENT]
+routes: {extract: strong, images: vision}
+page_selection: {max_pages: 6}
+limits: {max_model_turns: 2, token_budget: 40000}
+prompt: prompt.md
+schema: schema.json
+field_risk: {DRAWING_POWER: HIGH, DP_SHORTFALL: HIGH, OUTSTANDING: HIGH, SANCTIONED_LIMIT: HIGH, "*": MEDIUM}
+thresholds: {MEDIUM: 0.95, LOW: 0.90}

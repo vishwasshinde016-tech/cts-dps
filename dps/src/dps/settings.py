@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     # G6 (Miro: "call the API to update the covenants"): when set, the leader worker also POSTs every event to this
     # path on the Spring app (core_base_url), in order, at least once. Empty: Spring pulls GET /dps/v1/events only.
     events_push_path: str = ""
+    # One API: the pushed body is signed with this secret (X-DPS-Signature, dps.callback); empty sends no signature.
+    events_push_secret: str = ""
+    # One API: a result larger than this travels as payload.resultUrl only (the event stays small).
+    events_push_max_result_kb: int = Field(default=512, ge=16, le=8192)
     scorer_dir: str | None = None
     events_push_batch: int = 50
     ingest_enabled: bool = True
@@ -119,6 +123,8 @@ class Settings(BaseSettings):
     queue_max_running_per_tenant: int = 10
     queue_max_running_per_batch: int = 6
     queue_max_queued_per_tenant: int = 1000
+    # One API: documents one person (X-User) may have waiting at once, so one bulk upload cannot fill the queue.
+    queue_max_queued_per_user: int = Field(default=50, ge=1, le=10000)
     batch_max_items: int = 500
     # Part of the "same input runs once" key and of the page-model cache. "auto" (default): computed at start-up from
     # the code, skill packs, taxonomy, parser libraries and model routes (dps/versioning.py; full review G13), so a
@@ -170,10 +176,20 @@ class Settings(BaseSettings):
     # The HEAVY pool's own limit: one Docling job can use 6 GB (Limits.for_pool), so three at once would need 18 GB.
     # worker_threads applies to the STANDARD pool only.
     heavy_worker_threads: int = Field(default=1, ge=1, le=8)
+    # Sandboxed children reading the page ranges of one long PDF at once (big-file run, 29 Nov 2026: 281 pages read
+    # on one core). Same page model as one child; more CPU and memory while it runs (each child has the pool's
+    # memory limit). Child processes only: with the parser container (parser_socket) the container splits by its
+    # own DPS_PARSER_CHILDREN, sized to its CPUs and memory.
+    parse_parallel: int = Field(default=4, ge=1, le=16)
+    heavy_parse_parallel: int = Field(default=2, ge=1, le=8)
 
     def job_threads(self) -> int:
         """Jobs this worker process runs at once: HEAVY uses heavy_worker_threads, every other pool worker_threads."""
         return self.heavy_worker_threads if self.worker_pool.upper() == "HEAVY" else self.worker_threads
+
+    def parse_children(self) -> int:
+        """Children one long PDF is read with: HEAVY uses heavy_parse_parallel, every other pool parse_parallel."""
+        return self.heavy_parse_parallel if self.worker_pool.upper() == "HEAVY" else self.parse_parallel
 
     ai_skip_confident: bool = True
     # The same messages to the same model are answered from the cache (dps_ai_cache) instead of a new call. Off by
@@ -181,6 +197,13 @@ class Settings(BaseSettings):
     # is used only for the same pipeline version and for ai_cache_days, and older answers are purged daily.
     ai_cache: bool = False
     ai_cache_days: int = Field(default=30, ge=1)
+
+    @model_validator(mode="after")
+    def _signed_callbacks(self) -> Settings:
+        """One API: in production a callback to CTS is always signed (CTS authenticates DPS by the signature)."""
+        if self.env.lower() in ("prod", "production") and self.events_push_path and not self.events_push_secret:
+            raise ValueError("DPS_EVENTS_PUSH_SECRET is required when DPS_EVENTS_PUSH_PATH is set in production")
+        return self
 
     @model_validator(mode="after")
     def _resolve_pipeline(self) -> Settings:

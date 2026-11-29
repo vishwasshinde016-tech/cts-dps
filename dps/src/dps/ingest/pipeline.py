@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import re
+import zlib
 from collections.abc import Callable
 
 from sqlalchemy import select
@@ -43,6 +44,9 @@ class IngestFailed(Exception):
 
 Parse = Callable[[sandbox.ParseRequest, int | None], dict]
 _PAGE_OBJECT = re.compile(rb"/Type\s*/Page(?![s\w])")
+# The dictionary of a Flate object stream (flat, no nested "<<"), then its "stream" keyword and line break.
+_OBJECT_STREAM = re.compile(rb"<<(?=[^<>]*/Type\s*/ObjStm)(?=[^<>]*/FlateDecode)[^<>]*>>\s*stream\r?\n")
+_PACKED_BUDGET = 32 << 20  # bytes zlib may produce over all object streams of one file
 # The LIGHT pool's longest parse is 900 s at 60 s per 10 pages: more pages than this cannot finish there.
 LIGHT_MAX_PAGES = 150
 
@@ -54,10 +58,28 @@ def _poor_share(model: dict) -> float:
 
 def page_hint(data: bytes, fmt: str) -> int | None:
     """How many pages a PDF has, counted from its page objects in the raw bytes, without parsing the file (the parse
-    itself runs in the sandbox). None for other formats, or when the pages are hidden in compressed streams."""
+    itself runs in the sandbox). None for other formats, or when no page object is found."""
     if fmt != "PDF":
         return None
-    return len(_PAGE_OBJECT.findall(data)) or None
+    return len(_PAGE_OBJECT.findall(data)) or _packed_pages(data) or None
+
+
+def _packed_pages(data: bytes) -> int:
+    """Page objects inside compressed object streams (most PDF writers since PDF 1.5). Only zlib runs here, with a
+    cap on the bytes it may produce: a compression bomb stops at the cap, it does not fill the memory. Big-file run,
+    29 Nov 2026: a 140-page statement had no visible page object, was tried on the LIGHT pool with a 40-page limit
+    and moved to HEAVY 4.5 minutes later."""
+    budget, pages, view = _PACKED_BUDGET, 0, memoryview(data)  # a view: no copy of the file per stream
+    for head in _OBJECT_STREAM.finditer(data):
+        try:
+            text = zlib.decompressobj().decompress(view[head.end():], budget)
+        except zlib.error:
+            continue
+        budget -= len(text)
+        if budget <= 0:
+            return 0  # too much to unpack safely: unknown, as before
+        pages += len(_PAGE_OBJECT.findall(text))
+    return pages
 
 
 class Ingestor:
@@ -136,15 +158,17 @@ def _safe(value: str) -> str:
     return cleaned or hashlib.sha256(value.encode()).hexdigest()[:32]
 
 
-def sandbox_parser(pool: str, socket_path: str = "") -> Parse:
-    """The parse function the worker uses: the parser container's socket when configured, else a child process."""
+def sandbox_parser(pool: str, socket_path: str = "", parallel: int = 1) -> Parse:
+    """The parse function the worker uses: the parser container's socket when configured, else a child process.
+    ``parallel``: children reading the ranges of one long PDF at once (``sandbox.in_ranges``), child processes only;
+    the parser container splits by its own number of children (DPS_PARSER_CHILDREN), as it knows its CPUs."""
     if socket_path:
         from dps.parse.server import SocketParser
 
         parse = SocketParser(socket_path).parse
     else:
         limits = sandbox.Limits.for_pool(pool)
-        parse = lambda req, hint: sandbox.run(req, limits, hint)  # noqa: E731
+        parse = sandbox.in_ranges(lambda req, hint: sandbox.run(req, limits, hint), parallel)
 
     def measured(req: sandbox.ParseRequest, hint: int | None) -> dict:
         timer = obs.Timer()

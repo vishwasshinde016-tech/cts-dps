@@ -57,8 +57,9 @@ x-dps-env: &dps-env
   AZURE_API_KEY: ${AZURE_API_KEY:?from the vault}
   AZURE_API_VERSION: ${AZURE_API_VERSION:-2024-10-21}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
-x-dms-ro: &dms-volumes
-  - ${DMS_BLOBS:-/srv/dms/blobs}:/dms/blobs:ro
+# The API writes the files CTS sends to POST /dps/v1/documents (one API) into the store; the workers only read it.
+x-dms-api: &dms-api-volumes
+  - ${DMS_BLOBS:-/srv/dms/blobs}:/dms/blobs
   - ${DMS_STAGING:-/srv/dms/staging}:/dms/staging:ro
   - ${DMS_DERIVED:-/srv/dms/derived}:/dms/derived
   - ${DMS_AUDIT_SEALS:-/srv/dms/audit-seals}:/dms/audit-seals
@@ -91,7 +92,7 @@ services:
     <<: *hardening
     # behind the TLS reverse proxy: uvicorn trusts the client address it forwards, from the proxy only
     environment: { <<: *dps-env, FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-127.0.0.1}" }
-    volumes: *dms-volumes
+    volumes: *dms-api-volumes
     deploy: { replicas: 2 }
     cpus: 1
     mem_limit: 1g

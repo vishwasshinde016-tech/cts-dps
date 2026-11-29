@@ -440,6 +440,9 @@ def _vote(pack: Pack, fields: list[dict], proposals: list[dict] | None) -> list[
         return _vote_covenants(fields, proposals, _same_change if pack.name == "amendment_diff" else _same_test)
     if pack.name == "certificate" and proposals:
         return _vote_figures(fields, proposals)
+    if pack.name == "stock_statement" and proposals:  # the amount is the reading; unit and date come from the page
+        return vote(fields, proposals, compare=lambda a, b: b is not None and a.get("amount") is not None
+                    and b.get("amount") is not None and abs(float(a["amount"]) - float(b["amount"])) < 1e-6)
     return vote(fields, proposals)
 
 
@@ -1064,6 +1067,8 @@ def run_onboard(job: Job, model: dict, gateway=None, tools=None, db: Session | N
                                      "dps.mismatch": bool(c.mismatch), "dps.uncertain": bool(c.uncertain)})
     auto = job.job_type == "AUTO"
     pack_name = (AUTO_PACKS if auto else ONBOARD_PACKS).get(c.type)
+    if auto and c.type == "OTHER_EVIDENCE" and c.evidence_kind == "STOCK_STATEMENT":
+        pack_name = "stock_statement"  # the classifier names the kind of evidence; a stock statement is read
     if auto and db is not None:  # the document's type, as read, for everything that follows (publish, reuse)
         from dps.models import Document
 
@@ -1073,7 +1078,8 @@ def run_onboard(job: Job, model: dict, gateway=None, tools=None, db: Session | N
     if pack_name is None:  # not a type this job reads (a security document, other evidence, an unreadable scan)
         code = "TYPE_NOT_READ" if auto else "TYPE_NOT_ONBOARDING"
         message = (f"the document reads as {c.type}; DPS reads agreements, sanction letters, amendments, waivers, "
-                   "statements and compliance certificates: reclassify it if the type is wrong" if auto else
+                   "statements, compliance certificates and stock statements: reclassify it if the type is wrong"
+                   if auto else
                    f"the document reads as {c.type}; onboarding reads agreements, sanction letters and amendments")
         result = run(load("covenants"), job, {"pages": []}, None, None, db, pipeline_version)
         result["fields"], result["status"] = [], "NEEDS_REVIEW"
@@ -1091,6 +1097,8 @@ def run_onboard(job: Job, model: dict, gateway=None, tools=None, db: Session | N
                                          job.correlation_id)
         obs.set_attrs(id_span, **{"dps.identifiers": len(identifiers), "dps.warnings": len(id_warnings)})
     result["classification"] = c.as_result()
+    if c.evidence_kind:
+        result["classification"]["evidenceKind"] = c.evidence_kind
     result["identifiers"] = identifiers
     restates = None
     if c.type == "AMENDED_AND_RESTATED":  # WP9: Spring supersedes the replaced version's covenants on approval

@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 CONTRACT_VERSION = "1.0.0-draft"
 SCHEMA_NAMES = ("job-request", "job-status", "result", "page-model", "event", "review", "review-decisions",
-                "compat-data-values", "compat-covenant-status")
+                "compat-data-values", "compat-covenant-status", "document-request", "app-result")
 
 # What each job type needs today. Types not listed answer 422 UNSUPPORTED_JOB_TYPE until their phase.
 JOB_TYPES = {
@@ -56,6 +56,8 @@ JOB_TYPES = {
     # CTS integration, 23 Nov 2026: one upload for every document type. DPS classifies the document and reads it
     # with the pack for its type: agreement, sanction letter, amendment, waiver, statement or compliance certificate.
     "AUTO": {"flow": "SKILL_PACK", "document_type": "UNKNOWN", "phase": 4},
+    # One API, 28 Nov 2026: the monthly stock and book-debt statement behind a drawing power.
+    "EXTRACT_STOCK_STATEMENT": {"flow": "SKILL_PACK", "document_type": "STOCK_STATEMENT", "phase": 4},
 }
 JSON_TYPES = ("DRAFT_COMMENTARY", "RECONCILE_SET")  # their document is a JSON manifest, not a file to read
 LATER_TYPES = {"REPROCESS": 5}
@@ -128,7 +130,7 @@ class JobContext(_Strict):
 class JobRequest(_Strict):
     jobType: Literal["ANALYZE", "ONBOARD", "EXTRACT_AGREEMENT", "EXTRACT_AMENDMENT", "EXTRACT_SANCTION",  # noqa: N815
                      "EXTRACT_STATEMENT", "EXTRACT_CERTIFICATE", "DRAFT_COMMENTARY", "REPROCESS", "EXTRACT_WAIVER",
-                     "RECONCILE_SET", "AUTO"]
+                     "RECONCILE_SET", "AUTO", "EXTRACT_STOCK_STATEMENT"]
     document: DocumentRef
     context: JobContext
     priority: Literal["INTERACTIVE", "AMENDMENT", "ASSESSMENT", "BULK", "REPROCESS"] = "INTERACTIVE"
@@ -193,6 +195,17 @@ def _validate_staged_document(document: DocumentRef, settings: Settings) -> None
         raise ApiError(400, code, f"document.stagingRef: {ex}") from ex
 
 
+def check_base(job_type: str, base_covenants: list | None, amends_version_id: str | None) -> None:
+    """G18: a change is read against what was approved. A waiver needs the approved covenants; an amendment needs
+    them or the version it amends (DPS then compares with its own reading, flagged BASE_FROM_DPS)."""
+    if job_type == "EXTRACT_WAIVER" and not base_covenants:
+        raise ApiError(400, "BASE_REQUIRED", "context.baseCovenants (the approved covenants) is required for "
+                                             "EXTRACT_WAIVER.")
+    if job_type == "EXTRACT_AMENDMENT" and not (base_covenants or amends_version_id):
+        raise ApiError(400, "BASE_REQUIRED", "context.baseCovenants (preferred) or context.amendsVersionId is "
+                                             "required for EXTRACT_AMENDMENT.")
+
+
 def validate_job(store, body: JobRequest, settings: Settings) -> dict:
     """Checks a request that the schema accepts against the rules of Phase 1. Returns the job type's entry."""
     spec = JOB_TYPES.get(body.jobType)
@@ -206,14 +219,7 @@ def validate_job(store, body: JobRequest, settings: Settings) -> dict:
     if (body.document.mediaType == "application/json") != (body.jobType in JSON_TYPES):
         raise ApiError(400, "UNSUPPORTED_FORMAT", "application/json is the manifest of DRAFT_COMMENTARY and "
                                                   "RECONCILE_SET only.")
-    # G18: a change is read against what was approved. A waiver needs the approved covenants; an amendment needs
-    # them or the version it amends (DPS then compares with its own reading, flagged BASE_FROM_DPS).
-    if body.jobType == "EXTRACT_WAIVER" and not body.context.baseCovenants:
-        raise ApiError(400, "BASE_REQUIRED", "context.baseCovenants (the approved covenants) is required for "
-                                             "EXTRACT_WAIVER.")
-    if body.jobType == "EXTRACT_AMENDMENT" and not (body.context.baseCovenants or body.context.amendsVersionId):
-        raise ApiError(400, "BASE_REQUIRED", "context.baseCovenants (preferred) or context.amendsVersionId is "
-                                             "required for EXTRACT_AMENDMENT.")
+    check_base(body.jobType, body.context.baseCovenants, body.context.amendsVersionId)
     if body.document.sizeBytes > settings.max_upload_mb * 1024 * 1024:
         raise ApiError(400, "INVALID_INPUT", f"The file is larger than {settings.max_upload_mb} MB.")
     if body.jobType == "ANALYZE" and not body.document.objectKey:
@@ -349,26 +355,41 @@ def _job_or_404(db: Session, job_id: str) -> Job:
 def submit_job(body: JobRequest, request: Request, response: Response, db: DB, user: User,
                idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None) -> dict:
     require_roles(user, SERVICE, ADMIN)
-    settings = _settings(request)
-    key = _require_key(idempotency_key)
-    request_hash = _hash(body)
-    tenant = body.context.tenantId
-    existing = db.scalars(select(Job).where(Job.tenant_id == tenant, Job.idempotency_key == key)).first()
-    if existing is not None:
-        if existing.request_hash != request_hash:
-            raise ApiError(409, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was used for a different request.")
+    job, duplicate = submit(db, body, request, user, _require_key(idempotency_key), _hash(body))
+    if duplicate:
         response.status_code = 200
-        return _accepted(existing, duplicate=True)
+        return _accepted(job, duplicate=True)
+    response.headers["Location"] = f"/dps/v1/jobs/{job.id}"
+    return _accepted(job, duplicate=False)
+
+
+def replay(db: Session, tenant: str, key: str, request_hash: str) -> Job | None:
+    """The job an earlier request with this Idempotency-Key made, or None; 409 when the request was different."""
+    existing = db.scalars(select(Job).where(Job.tenant_id == tenant, Job.idempotency_key == key)).first()
+    if existing is not None and existing.request_hash != request_hash:
+        raise ApiError(409, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was used for a different request.")
+    return existing
+
+
+def submit(db: Session, body: JobRequest, request: Request, user, key: str, request_hash: str,
+           client_ref: str | None = None) -> tuple[Job, bool]:
+    """Queues one job, or returns the job this request (same key) or this input (same version, type, context and
+    pipeline) already made. Returns (job, duplicate). Shared by POST /dps/v1/jobs and POST /dps/v1/documents."""
+    settings = _settings(request)
+    tenant = body.context.tenantId
+    existing = replay(db, tenant, key, request_hash)
+    if existing is not None:
+        return existing, True
     spec = validate_job(request.app.state.store, body, settings)
     same = _same_input(db, body, settings)
     if same is not None:  # the same version, type and pipeline is processed once
-        response.status_code = 200
-        return _accepted(same, duplicate=True)
+        return same, True
     if jobs.waiting_count(db, tenant) >= _limits(db, settings, tenant).max_queued:
         raise ApiError(429, "QUEUE_FULL", "Too many jobs are waiting. Try again later.", {"retryAfterSeconds": 30})
     try:
         job = create_job(db, body, spec, settings, key=key, request_hash=request_hash,
-                         correlation_id=getattr(request.state, "correlation_id", None), principal=user)
+                         correlation_id=getattr(request.state, "correlation_id", None), client_ref=client_ref,
+                         principal=user)
         db.commit()
     except IntegrityError:  # a concurrent request with the same key or input won the race
         db.rollback()
@@ -379,10 +400,8 @@ def submit_job(body: JobRequest, request: Request, response: Response, db: DB, u
         if winner.idempotency_key == key and winner.request_hash != request_hash:
             raise ApiError(409, "IDEMPOTENCY_KEY_REUSED",
                            "This Idempotency-Key was used for a different request.") from None
-        response.status_code = 200
-        return _accepted(winner, duplicate=True)
-    response.headers["Location"] = f"/dps/v1/jobs/{job.id}"
-    return _accepted(job, duplicate=False)
+        return winner, True
+    return job, False
 
 
 @router.get("/dps/v1/jobs/{job_id}/result")

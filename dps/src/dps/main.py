@@ -13,6 +13,7 @@ from dps.api.access import CpAccessChecker, SpringCpAccessChecker
 from dps.api.auth import Authenticator
 from dps.api.evidence import router as evidence_router
 from dps.api.jobs import router as job_router
+from dps.api.one_api import router as documents_router
 from dps.api.review import router as review_router
 from dps.db import Base, Database, require_snapshot_isolation
 from dps.ingest.file_store import FileStore
@@ -31,6 +32,7 @@ def create_app(settings: Settings | None = None, *, cp_checker: CpAccessChecker 
     app.state.db = Database(settings.database_url)
     require_snapshot_isolation(app.state.db.engine)
     app.state.store = FileStore(settings.storage_dir)
+    app.state.store.sweep_incoming()  # one API: uploads a killed process left half-written
     app.state.authenticator = Authenticator(settings)
 
     @app.middleware("http")
@@ -74,6 +76,7 @@ def create_app(settings: Settings | None = None, *, cp_checker: CpAccessChecker 
         return response
 
     errors.install(app)
+    app.include_router(documents_router)  # the one API for CTS: POST /dps/v1/documents
     app.include_router(job_router)  # CTS job API (contracts/dps-jobs-api.yaml)
     app.include_router(evidence_router)  # page images, runs, ask, usage, /api/data/values
     app.include_router(review_router)  # review, reclassify, quality, /api/v1/ai/covenant-status

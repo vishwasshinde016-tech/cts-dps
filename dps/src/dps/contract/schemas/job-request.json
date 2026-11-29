@@ -25,7 +25,8 @@
         "REPROCESS",
         "EXTRACT_WAIVER",
         "RECONCILE_SET",
-        "AUTO"
+        "AUTO",
+        "EXTRACT_STOCK_STATEMENT"
       ],
       "description": "AUTO (CTS integration, 23 Nov 2026): one upload for every document type; DPS classifies the document and reads it with the pack for its type (agreement, sanction letter, amendment, waiver, statement, compliance certificate), and result.classification says what was read; ONBOARD (Miro onboarding flow): one job classifies the document and extracts covenants and schedule terms with the right pack; EXTRACT_WAIVER (WP9): a waiver or consent letter, read against context.baseCovenants (required); RECONCILE_SET (WP9): the covenants in force on a date across a document set, from a JSON manifest {setId, asOfDate, documents: [{versionId, role, effectiveDate, jobId}], baseCovenants}; nothing is read again"
     },

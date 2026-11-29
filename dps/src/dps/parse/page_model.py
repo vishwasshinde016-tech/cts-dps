@@ -28,10 +28,12 @@ def _base(fmt: str, sha256: str, version_id: str | None, flags: list[str]) -> di
 
 
 def build(data: bytes, fmt: str, sha256: str, version_id: str | None = None, flags: list[str] | None = None,
-          engine: ParserEngine | None = None, encoding: str | None = None) -> dict:
+          engine: ParserEngine | None = None, encoding: str | None = None,
+          pages_range: tuple[int, int] | None = None) -> dict:
+    """``pages_range`` (PDF only): pages ``first``..``last`` only, joined later by ``join_ranges``."""
     flags = list(flags or [])
     if fmt == "PDF":
-        model = build_pdf(data, sha256, version_id, flags, engine or ParserEngine())
+        model = build_pdf(data, sha256, version_id, flags, engine or ParserEngine(), pages_range)
     elif fmt == "XLSX":
         model = build_xlsx(data, sha256, version_id, flags)
     elif fmt == "XLS":
@@ -55,10 +57,11 @@ def build(data: bytes, fmt: str, sha256: str, version_id: str | None = None, fla
 
 # ---------- PDF ----------
 
-def build_pdf(data: bytes, sha256: str, version_id: str | None, flags: list[str], engine: ParserEngine) -> dict:
+def build_pdf(data: bytes, sha256: str, version_id: str | None, flags: list[str], engine: ParserEngine,
+              pages_range: tuple[int, int] | None = None) -> dict:
     model = _base("PDF", sha256, version_id, flags)
-    pages = engine.parse(data)
-    geometry = _pdf_geometry(data)
+    pages = engine.parse(data, pages_range) if pages_range else engine.parse(data)
+    geometry = _pdf_geometry(data, pages_range)
     pages = _read_picture_text(data, pages, geometry, engine, model)
     for page in pages:
         geo = geometry.get(page.no, {})
@@ -69,8 +72,27 @@ def build_pdf(data: bytes, sha256: str, version_id: str | None, flags: list[str]
             entry["width"], entry["height"] = geo["width"], geo["height"]
         model["pages"].append(entry)
     model["pageCount"] = len(pages)
-    if pages and sum(p.quality < 0.5 and p.method != "BLANK" for p in pages) > 0.25 * len(pages):
+    _flag_poor_text(model)
+    return model
+
+
+def _flag_poor_text(model: dict) -> None:
+    pages = model["pages"]
+    if pages and sum(p["quality"] < 0.5 and p["sourceMethod"] != "BLANK" for p in pages) > 0.25 * len(pages):
         model["flags"] = sorted(set(model["flags"]) | {"POOR_TEXT"})
+
+
+def join_ranges(parts: list[dict]) -> dict:
+    """One page model from the models of consecutive page ranges of one PDF: the same model as reading the whole
+    file at once. POOR_TEXT is decided again over all pages, and the segments are built again over all of them."""
+    from dps.parse.segment import segment
+
+    model = dict(parts[0])
+    model["pages"] = [page for part in parts for page in part["pages"]]
+    model["pageCount"] = len(model["pages"])
+    model["flags"] = sorted({f for part in parts for f in part["flags"]} - {"POOR_TEXT"})
+    _flag_poor_text(model)
+    model["segments"] = segment(model)
     return model
 
 
@@ -112,8 +134,9 @@ def _read_picture_text(data: bytes, pages: list[Page], geometry: dict, engine: P
     return out
 
 
-def _pdf_geometry(data: bytes) -> dict[int, dict]:
+def _pdf_geometry(data: bytes, pages_range: tuple[int, int] | None = None) -> dict[int, dict]:
     """Line boxes and tables per page from pdfplumber; empty when it is not installed or fails."""
+    start, stop = pages_range or (1, None)
     try:
         import pdfplumber
     except ImportError:  # pragma: no cover - pdfplumber is in the worker extras
@@ -121,7 +144,7 @@ def _pdf_geometry(data: bytes) -> dict[int, dict]:
     out: dict[int, dict] = {}
     try:
         with pdfplumber.open(io.BytesIO(data)) as pdf:
-            for i, page in enumerate(pdf.pages, start=1):
+            for i, page in enumerate(pdf.pages[start - 1:stop], start=start):
                 lines = []
                 for line in page.extract_text_lines(return_chars=False) or []:
                     lines.append((line["text"], [round(line["x0"], 1), round(line["top"], 1),
