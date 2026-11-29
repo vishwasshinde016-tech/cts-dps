@@ -13,10 +13,13 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 
 from sqlalchemy.orm import Session
 
 from dps.models import Job
+
+log = logging.getLogger(__name__)
 
 RESULT_EVENTS = ("dps.extraction.completed", "dps.extraction.needs_review")
 SIGNATURE_HEADER = "X-DPS-Signature"
@@ -43,8 +46,13 @@ def enrich(db: Session, events: list[dict], pipeline_version: str) -> list[dict]
         payload.setdefault("clientReference", job.client_file_reference)
         if event.get("type") in RESULT_EVENTS:
             expected = JOB_TYPES.get(job.job_type, {}).get("document_type")
-            payload["result"] = app_view(results.build(db, job, pipeline_version),
-                                         None if expected == "UNKNOWN" else expected)
+            try:
+                payload["result"] = app_view(results.build(db, job, pipeline_version),
+                                             None if expected == "UNKNOWN" else expected)
+            except Exception:  # noqa: BLE001 - one result that cannot be built must not hold back every later
+                # callback (the push cursor would never move). CTS reads the result from DPS's tables anyway.
+                log.exception("callback for job %s goes without its result: it could not be built", job.id)
+                payload["resultError"] = "RESULT_UNAVAILABLE"
         out.append({**event, "payload": payload})
     return out
 

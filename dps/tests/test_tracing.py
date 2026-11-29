@@ -302,7 +302,7 @@ def test_a_finding_opens_its_ai_read_and_model_call_and_the_rows_open_the_trace(
         db.commit()
         jobs.finish(db, job, jobs.DONE)
 
-    assert Worker(settings(tmp_path), database.session_factory, object(), {}, Ingestor(),
+    assert Worker(settings(tmp_path), database.session_factory, object(), Ingestor(),
                   pack_runner=pack_runner).run_once()
     finished = {s.name: s for s in spans.get_finished_spans()}
     job_span, read_span = finished["dps.job"], finished["dps.ai.read covenants"]

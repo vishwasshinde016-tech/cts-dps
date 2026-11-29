@@ -42,14 +42,13 @@ ACTOR = "dps-worker"
 
 class Worker:
     def __init__(self, settings: Settings, session_factory: sessionmaker[Session], core: SpringClient,
-                 runners: dict | None = None, ingestor: Ingestor | None = None,
+                 ingestor: Ingestor | None = None,
                  page_models: dict[str, dict] | None = None,
                  analyzer: Callable[[Session, Job, dict], None] | None = None,
                  pack_runner: Callable[[Session, Job, dict | None, bytes | None], None] | None = None) -> None:
         self.settings = settings
         self.session_factory = session_factory
         self.core = core
-        self.runners = runners or {}  # unused since the one pipeline (full review WP7); kept for callers
         self.ingestor = ingestor
         # sha256 -> page model built by the ingest step; the flows' parser reads it instead of parsing again.
         self.page_models = page_models if page_models is not None else {}
@@ -618,7 +617,7 @@ def main() -> None:  # pragma: no cover - process entry point
     # One API: callbacks must not wait for a long job to end, so the scheduler also runs on its own thread
     # (its own worker id: the leader lock still lets one process push).
     scheduler = Worker(settings.model_copy(update={"worker_id": f"{settings.worker_id}-scheduler"}),
-                       database.session_factory, core, {})
+                       database.session_factory, core)
     threading.Thread(target=run_scheduler, args=(scheduler, stop), name="dps-scheduler", daemon=True).start()
     for w in workers:
         w.runs_scheduler = False
@@ -643,7 +642,7 @@ def main() -> None:  # pragma: no cover - process entry point
 def _one_worker(settings: Settings, database: Database, core: SpringClient) -> Worker:
     page_models: dict[str, dict] = {}
     ingestor = build_ingestor(settings) if settings.ingest_enabled else None
-    return Worker(settings, database.session_factory, core, {}, ingestor, page_models,
+    return Worker(settings, database.session_factory, core, ingestor, page_models,
                   build_analyzer(settings, database),
                   build_pack_runner(settings, database, require_ai=True))
 

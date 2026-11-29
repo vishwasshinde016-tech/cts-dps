@@ -81,7 +81,7 @@ def test_sanction_job_end_to_end_through_the_flow(client, app, settings, tmp_pat
     store = LocalStore(settings.storage_dir, tmp_path / "staging", tmp_path / "derived")
     ingestor = Ingestor(store, "1", lambda req, hint: sandbox.parse_in_process(
         sandbox.ParseRequest(req.data, req.fmt, req.sha256, req.version_id, False)), ocr=False)
-    w = Worker(settings, app.state.db.session_factory, object(), {}, ingestor, {}, None,
+    w = Worker(settings, app.state.db.session_factory, object(), ingestor, {}, None,
                worker_module.build_pack_runner(settings, app.state.db))
     r = submit(client, app, "EXTRACT_SANCTION", text_pdf([SANCTION]), ".pdf", "application/pdf", "fv-1", "key-flow-1")
     assert r.status_code == 202, r.text

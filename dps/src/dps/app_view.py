@@ -207,7 +207,8 @@ def _stock(lines: list[dict]) -> dict | None:
     found = {f["name"]: f for f in lines if f["name"] in STOCK}
     if not found:
         return None
-    money = next((f["value"] for f in found.values() if (f.get("value") or {}).get("unit") != "PERCENT"), {})
+    money = next((f.get("value") or {} for f in found.values() if (f.get("value") or {}).get("unit") != "PERCENT"),
+                 {})
     as_of = next((_date((f.get("value") or {}).get("asOfDate")) for f in found.values()), None)
     return {"asOfDate": as_of, "currency": money.get("currency"), "units": money.get("scale"),
             **{field: ({**_item(found[name]), "value": (found[name].get("value") or {}).get("amount")}

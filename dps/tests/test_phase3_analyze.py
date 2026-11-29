@@ -392,7 +392,7 @@ def test_analyze_job_from_staging_to_event(client, app, settings, tmp_path, canc
             db.commit()
         analysis.finish(db, job, result)
 
-    w = Worker(settings, app.state.db.session_factory, object(), {}, ingestor, {}, analyzer)
+    w = Worker(settings, app.state.db.session_factory, object(), ingestor, {}, analyzer)
     assert w.run_once()
     with app.state.db.session_factory() as s:
         job = s.get(Job, job_id)
@@ -456,6 +456,6 @@ def test_worker_without_analyzer_fails_analyze(client, app, settings, tmp_path):
                          "mediaType": "application/pdf", "sizeBytes": len(data)}}
     r = client.post("/dps/v1/jobs", json=body, headers={**SERVICE, "Idempotency-Key": "key-analyze-6"})
     job_id = r.json()["jobId"]
-    Worker(settings, app.state.db.session_factory, object(), {}).run_once()
+    Worker(settings, app.state.db.session_factory, object()).run_once()
     with app.state.db.session_factory() as s:
         assert s.get(Job, job_id).error_code == "UNSUPPORTED_JOB_TYPE"

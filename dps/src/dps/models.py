@@ -674,13 +674,19 @@ def _cts_audit_columns(mapper, connection, line: AuditEvent) -> None:  # noqa: A
     line.detail = (line.detail_json or "")[:2000] or None
 
 
+DPS_SOURCES = (DPS_FIGURES_SOURCE, DPS_COMPARATIVES_SOURCE)
+
+
 @event.listens_for(Session, "do_orm_execute")
-def _only_dps_documents(state) -> None:
-    """The DMS's own rows in cov_document_upload (no dps_status) are not DPS documents: every DPS read leaves them out,
-    so DPS never reads, changes or answers with a document it did not receive."""
+def _only_dps_rows(state) -> None:
+    """The DMS's own rows in cov_document_upload (no dps_status) are not DPS documents, and the figures CTS ingests
+    from its own sources into cov_staging_value are not DPS's: every DPS read leaves both out, so DPS never reads,
+    replaces (deletes) or answers with a row it did not write."""
     if state.is_select and not state.is_column_load:
         state.statement = state.statement.options(
-            with_loader_criteria(Document, lambda cls: cls.status.isnot(None), include_aliases=True))
+            with_loader_criteria(Document, lambda cls: cls.status.isnot(None), include_aliases=True),
+            with_loader_criteria(StatementValue, lambda cls: cls.data_source_table_id.in_(DPS_SOURCES),
+                                 include_aliases=True))
 
 
 @event.listens_for(Run, "before_insert")

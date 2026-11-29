@@ -39,7 +39,7 @@ def _worker(app, settings, tmp_path):
     def runner(db, job, model, raw):
         skills.finish(db, job, skills.run_job(job, model, None, db, "1", raw, statement_deps=deps))
 
-    return Worker(settings, app.state.db.session_factory, object(), {}, ingestor, page_models, pack_runner=runner)
+    return Worker(settings, app.state.db.session_factory, object(), ingestor, page_models, pack_runner=runner)
 
 
 # ---------- one pipeline ----------

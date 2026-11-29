@@ -171,3 +171,24 @@ def test_the_scheduler_thread_pushes_while_job_threads_only_run_jobs(client, app
     stop = {"flag": False}
     run_scheduler(w, stop, sleep=lambda _: stop.update(flag=True))  # one tick
     assert [e["type"] for e in events_of(received)][-1].startswith("dps.extraction.")
+
+
+def test_a_result_that_cannot_be_built_does_not_hold_back_later_callbacks(client, app, settings, tmp_path,
+                                                                          monkeypatch):
+    upload(client, text_pdf([CERTIFICATE]), certificate_request(), "cert-key-0010")
+    received: list = []
+    w = run(app, settings, tmp_path, received)
+
+    def broken(*_args, **_kwargs):
+        raise KeyError("figures")
+
+    monkeypatch.setattr("dps.app_view.app_view", broken)
+    w._push_after = 0
+    w.push_events()
+    done = [e for e in events_of(received) if e["type"].startswith("dps.extraction.")]
+    assert done and "result" not in done[-1]["payload"]
+    assert done[-1]["payload"]["resultError"] == "RESULT_UNAVAILABLE"
+    from dps.models import PushCursor, control_key
+
+    with app.state.db.session_factory() as s:  # the cursor moved past it: later events are not stuck behind it
+        assert s.get(PushCursor, control_key(PushCursor, "spring")).seq == max(e["seq"] for e in events_of(received))

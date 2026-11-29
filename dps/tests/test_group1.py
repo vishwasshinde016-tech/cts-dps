@@ -180,7 +180,7 @@ def test_a_refused_event_is_recorded_and_skipped(client, app, settings):
     submit(client, app, "EXTRACT_AGREEMENT", text_pdf(["FACILITY AGREEMENT"]), ".pdf", "application/pdf", "ev-2",
            "key-ev-00002")
     settings.events_push_path = "/api/v1/dps-tools/events"
-    w = Worker(settings, app.state.db.session_factory, core, {})
+    w = Worker(settings, app.state.db.session_factory, core)
     assert w.push_events() == 1  # the agreement's event got through; the sanction's was refused
     assert [e["payload"]["jobType"] for e in received] == ["EXTRACT_AGREEMENT"]
     with app.state.db.session_factory() as s:
@@ -202,7 +202,7 @@ def test_a_wrong_token_is_never_skipped(client, app, settings):
     submit(client, app, "EXTRACT_AGREEMENT", text_pdf(["FACILITY AGREEMENT"]), ".pdf", "application/pdf", "ev-3",
            "key-ev-00003")
     settings.events_push_path = "/api/v1/dps-tools/events"
-    w = Worker(settings, app.state.db.session_factory, core, {})
+    w = Worker(settings, app.state.db.session_factory, core)
     assert w.push_events() == 0
     with app.state.db.session_factory() as s:
         assert s.get(PushCursor, control_key(PushCursor, "spring")).seq == 0  # waits for the token to be fixed

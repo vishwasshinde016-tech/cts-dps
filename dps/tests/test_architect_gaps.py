@@ -156,7 +156,7 @@ def test_events_are_pushed_to_spring_in_order_at_least_once(client, app, setting
                                                               transport=httpx.MockTransport(handler)))
     submit(client, app, "EXTRACT_CERTIFICATE", text_pdf([CERTIFICATE]), ".pdf", "application/pdf", "push-1",
            "key-push-1")
-    w = Worker(settings, app.state.db.session_factory, core, {})
+    w = Worker(settings, app.state.db.session_factory, core)
     assert w.push_events() == 0  # not configured: pull only
     settings.events_push_path = "/api/v1/dps-tools/events"
     assert w.push_events() == 0  # Spring down: nothing lost, cursor unchanged

@@ -280,7 +280,7 @@ def job(database: Database, job_id: str) -> Job:
 
 
 def worker(tmp_path: Path, database: Database, runner, **kw) -> Worker:
-    return Worker(settings(tmp_path, **kw), database.session_factory, object(), {}, Ingestor(),
+    return Worker(settings(tmp_path, **kw), database.session_factory, object(), Ingestor(),
                   pack_runner=runner)
 
 
@@ -467,3 +467,24 @@ def test_a_hung_job_stops_being_renewed_after_the_maximum_time(database, tmp_pat
     w = worker(tmp_path, database, hung, worker_lease_seconds=3, worker_job_max_seconds=1)
     w.run_once()
     assert seen["other"] is not None, "after the maximum time the lease must lapse so the job can be retried"
+
+
+def test_a_figure_cts_ingested_itself_is_never_read_or_replaced_by_dps(database):
+    """cov_staging_value is shared: CTS's own ingestion writes figures there under its data sources. A DPS statement
+    for the same CP, date and line must leave that row alone (before, DPS deleted it as "the old value")."""
+    from sqlalchemy import func, text, update
+
+    with database.session_factory() as s:
+        s.add(StatementValue(cp_id="CP-1", key="EBITDA", value=777.0, unit="INR_LAKH", as_of_date=date(2026, 3, 31),
+                             source_type="DOCUMENT"))
+        s.commit()
+        s.execute(update(StatementValue).values(data_source_table_id="cts-rest-source"))  # now a CTS row
+        s.commit()
+        assert s.scalar(select(func.count()).select_from(StatementValue)) == 0  # DPS does not see it
+    flow, _ = statement(database, xlsx_bytes(GOOD_ROWS), "fs.xlsx")
+    assert flow.state.outcome == "REPORTED"
+    assert values(database)["EBITDA"].value == 5  # DPS's own figure (500 lakh = 5 crore)
+    with database.engine.connect() as conn:
+        cts = conn.execute(text("SELECT num_value FROM cov_staging_value WHERE data_source_table_id = "
+                                "'cts-rest-source'")).scalars().all()
+    assert cts == [777.0]  # CTS's figure is still there, unchanged

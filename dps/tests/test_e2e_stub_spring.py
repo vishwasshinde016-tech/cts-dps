@@ -32,7 +32,7 @@ def worker_with(cts: StubSpring, app, settings, tmp_path, monkeypatch) -> Worker
     settings.derived_dir, settings.staging_dir = tmp_path / "derived", tmp_path / "staging"
     settings.events_push_path = CALLBACK
     db = app.state.db
-    return Worker(settings, db.session_factory, core, {}, build_ingestor(settings), {},
+    return Worker(settings, db.session_factory, core, build_ingestor(settings), {},
                   build_analyzer(settings, db), build_pack_runner(settings, db))
 
 

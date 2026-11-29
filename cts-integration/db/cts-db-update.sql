@@ -13,6 +13,31 @@
 --   5. Makes cov_ops_audit and dps_review_decision append-only (4 triggers; CTS only ever inserts audit rows).
 --   6. Creates the account dps_app with the least rights DPS needs.
 --
+-- WHAT EACH DPS TABLE HOLDS (DPS writes them as dps_app; covenant-service reads dps_job, dps_run,
+-- dps_document_cp_link and cov_document_upload with its own account to show a CP's documents)
+--   dps_job              one row per document job: type, status (QUEUED, RUNNING, RETRY_WAIT, DONE, NEEDS_REVIEW,
+--                        FAILED, DEAD, CANCELLED), the worker's lease (locked_by, locked_until), attempts, the
+--                        Idempotency-Key and CTS's clientReference. document_id -> cov_document_upload.id.
+--   dps_run              each result of a job (result_json); app_result_json is the same result in CTS terms, which
+--                        the screens show.
+--   dps_document_cp_link the CPs a document belongs to (unlinked_at set when it no longer does).
+--                        document_id -> cov_document_upload.id.
+--   dps_review_decision  every decision a reviewer took on a field. Append-only (2 triggers).
+--   dps_event_feed       the events DPS pushes to CTS (the one signed callback), in seq order. Never changed.
+--   dps_control          small control rows, one kind per control_kind: batch, tenant_limit, artifact, golden,
+--                        push_cursor (how far the callback has been sent), leader (the scheduler lock),
+--                        label_memory, ai_cache, ai_route_pause.
+--   dps_trace            history and diagnostics, one kind per trace_kind: job_attempt, trace_event, ai_call (the
+--                        model's request and answer), ai_usage (tokens and cost), tool_call.
+--   Growth: dps_trace grows fastest. With DPS_DIAGNOSTICS_RETENTION_DAYS set, DPS deletes ai_call and trace_event
+--   rows older than that; every other row is a bank record and is kept.
+-- WHAT DPS WRITES IN THE 3 SHARED CTS TABLES (only rows that are DPS's own)
+--   cov_document_upload  the documents DPS received (dps_status set). CTS's own rows have dps_status NULL; DPS never
+--                        reads or changes them.
+--   cov_staging_value    approved figures, only under DPS's 2 data-source tables (...0011 figures, ...0012
+--                        comparative columns). DPS never reads, replaces or deletes a row of another source.
+--   cov_ops_audit        audit rows, insert only.
+--
 -- HOW TO RUN (once)
 --   a. AWS RDS (the CTS database is RDS MySQL): no account has SUPER there, so first set
 --      log_bin_trust_function_creators = 1 in the instance's DB parameter group (dynamic: no restart). Without it
@@ -27,9 +52,11 @@
 --   e. The last result sets must show: 7 dps tables, 27 dps columns, all C1 rows equal, 6 triggers, dps_app grants.
 --   f. Start CTS and DPS. DPS connects as dps_app.
 --
--- THE DBA ACCOUNT NEEDS: ALTER, CREATE, INDEX, REFERENCES, INSERT, UPDATE, SELECT, TRIGGER on cov_monitoring, plus
---   CREATE USER and GRANT OPTION. With binary logging on (the MySQL 8 default), creating a trigger also needs
---   SUPER (root has it) or the server setting log_bin_trust_function_creators = 1.
+-- THE DBA ACCOUNT NEEDS: ALTER, CREATE, INDEX, REFERENCES, INSERT, UPDATE, SELECT, TRIGGER on cov_monitoring,
+--   SELECT, INSERT, UPDATE, DELETE on cov_monitoring WITH GRANT OPTION (it grants them to dps_app), CREATE USER, and
+--   SELECT on mysql.user (step 0 checks that dps_app does not exist yet). The RDS master user has all of these.
+--   With binary logging on (the MySQL 8 default), creating a trigger also needs SUPER (root has it) or the server
+--   setting log_bin_trust_function_creators = 1.
 -- ============================================================================================================
 
 -- ---- 0. Checks: each one stops the script here, before any change -------------------------------------------

@@ -110,9 +110,19 @@ denied  "CREATE TABLE dps_extra (id INT)" "create tables"
 denied  "DROP TABLE dps_job" "drop tables"
 
 echo "== 7. Triggers"
-out="$(q -e "UPDATE cov_ops_audit SET detail = detail LIMIT 1")"
-if [ "$(qn -e "SELECT COUNT(*) FROM cov_ops_audit")" = "0" ]; then ok "audit append-only (no audit rows to try)"; else
-  echo "$out" | grep -q "append-only" && ok "audit rows cannot be changed, even by root" || bad "audit update: $out"; fi
+# A test row inside a transaction: the trigger's error ends the session, so the row is rolled back (never kept).
+AUDIT_ROW="INSERT INTO cov_ops_audit (id, action, target_type, performed_by, outcome, performed_at)
+  VALUES ('dps-trigger-test', 'TEST', 'test', 'dba-test', 'success', UTC_TIMESTAMP())"
+REVIEW_ROW="INSERT INTO dps_review_decision (id, job_id, run_no, field_id, reviewer, action, sampled, at)
+  VALUES ('dps-trigger-test', 'j', 1, 'f', 'dba-test', 'ACCEPT', 0, UTC_TIMESTAMP(6))"
+for t in cov_ops_audit dps_review_decision; do
+  row="$AUDIT_ROW"; [ "$t" = dps_review_decision ] && row="$REVIEW_ROW"
+  for change in "UPDATE $t SET id = id WHERE id = 'dps-trigger-test'" "DELETE FROM $t WHERE id = 'dps-trigger-test'"; do
+    out="$(q -e "START TRANSACTION; $row; $change; COMMIT;")"
+    echo "$out" | grep -q "append-only" && ok "$t: ${change%% *} refused, even for root" || bad "$t ${change%% *}: $out"
+  done
+  same "$(qn -e "SELECT COUNT(*) FROM $t WHERE id = 'dps-trigger-test'")" "0" "$t: the test row was not kept"
+done
 row="$(qn -e "SELECT id FROM cov_applied_covenant LIMIT 1")"
 if [ -n "$row" ]; then
   res="$(qn -e "START TRANSACTION;

@@ -97,7 +97,7 @@ def _worker(app, settings, tmp_path, monkeypatch):
     settings.derived_dir = tmp_path / "derived"
     settings.staging_dir = tmp_path / "staging"
     db = app.state.db
-    worker = Worker(settings, db.session_factory, core, {}, build_ingestor(settings), {},
+    worker = Worker(settings, db.session_factory, core, build_ingestor(settings), {},
                     build_analyzer(settings, db), build_pack_runner(settings, db))
     return worker, stub
 

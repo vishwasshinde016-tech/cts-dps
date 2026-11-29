@@ -159,7 +159,7 @@ def _statement_worker(app, settings, tmp_path):
     def pack_runner(db, job, model, raw):
         skills.finish(db, job, skills.run_job(job, model, None, db, "1", raw, statement_deps=deps))
 
-    return Worker(settings, app.state.db.session_factory, object(), {}, ingestor, {}, None, pack_runner)
+    return Worker(settings, app.state.db.session_factory, object(), ingestor, {}, None, pack_runner)
 
 
 def test_auto_reads_a_statement_and_publishes_it_after_review(client, app, settings, tmp_path):

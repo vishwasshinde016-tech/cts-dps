@@ -9,6 +9,9 @@
 -- and audit rows are bank records; removing them is a decision for the bank, not a rollback.
 --
 --   mysql --database=cov_monitoring -u <dba account> -p < cts-db-rollback.sql
+--
+-- THE DBA ACCOUNT NEEDS: ALTER, DROP, DELETE, SELECT, TRIGGER on cov_monitoring, CREATE USER (to drop dps_app) and
+--   SELECT on mysql.user (the last check). The RDS master user has all of these.
 -- ============================================================================================================
 
 -- ---- 0. Checks: each one stops the script here, before any change -------------------------------------------

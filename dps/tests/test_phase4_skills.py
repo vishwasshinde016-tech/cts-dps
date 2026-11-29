@@ -255,7 +255,7 @@ def make_worker(app, settings, tmp_path):
     def pack_runner(db, job, model, raw):
         skills.finish(db, job, skills.run_job(job, model, None, db, "1", raw))
 
-    return Worker(settings, app.state.db.session_factory, object(), {}, ingestor, {}, None, pack_runner)
+    return Worker(settings, app.state.db.session_factory, object(), ingestor, {}, None, pack_runner)
 
 
 def test_sanction_and_commentary_jobs_end_to_end(client, app, settings, tmp_path):
@@ -334,7 +334,7 @@ def test_an_agreement_job_result_gets_schedule_terms(client, app, settings, tmp_
         skills.finish(db, job, skills.run_job(job, model, None, db, "1", raw))
 
     page_models: dict = {}
-    Worker(settings, app.state.db.session_factory, object(), {}, ing, page_models, pack_runner=runner).run_once()
+    Worker(settings, app.state.db.session_factory, object(), ing, page_models, pack_runner=runner).run_once()
     res = client.get(f"/dps/v1/jobs/{job_id}/result", headers=SERVICE).json()
     check("result", res)
     sched = [f for f in res["fields"] if f["group"] == "SCHEDULE_TERM"]
@@ -358,7 +358,7 @@ def test_page_image_runs_ask_and_data_values(client, app, settings, tmp_path, mo
     def pack_runner(db, job, model, raw):
         skills.finish(db, job, skills.run(skills.pack_for(job.job_type), job, model, None, db, "1", raw))
 
-    Worker(settings, app.state.db.session_factory, object(), {}, ingestor, {}, None, pack_runner).run_once()
+    Worker(settings, app.state.db.session_factory, object(), ingestor, {}, None, pack_runner).run_once()
     r = client.get("/dps/v1/versions/sv-9/pages/1/image", headers=SERVICE)
     assert r.status_code == 200 and r.content.startswith(b"\x89PNG")
     def unexpected_render(*args, **kwargs):
