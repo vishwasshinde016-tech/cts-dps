@@ -1,6 +1,7 @@
 # CTS to DPS: the one API
 
-One call in, one callback out. CTS sends a document; DPS reads it and sends the finished output once.
+One call in, one callback out (the architect's flow). CTS sends a document with everything DPS needs; DPS reads it
+and sends the finished output once. **DPS asks CTS nothing**: no library, formula, lookup, currency or FX call.
 Everything else on DPS (jobs, review, evidence, the compatibility routes) stays available for support, but CTS
 needs only this page.
 
@@ -43,7 +44,7 @@ CTS (covenant-service)                                    DPS
 |---|---|---|---|
 | Onboarding: loan agreement / sanction letter | `ONBOARDING` | `LOAN_AGREEMENT`, `SANCTION_LETTER` or null | `cpId`, optionally `obligorId`, `facilityIds` |
 | Amendment | `AMENDMENT` | `AMENDMENT`, `WAIVER_CONSENT` or null | `baseCovenants`: the CP's approved covenants (`appliedCovenantId`, `name`, `expression`). Required. |
-| Assessment: financial statement | `ASSESSMENT` | `FINANCIAL_STATEMENT` | `asOfDate` (period end), `basis`, `expectedCurrency`, `expectedUnits` |
+| Assessment: financial statement | `ASSESSMENT` | `FINANCIAL_STATEMENT` | `asOfDate` (period end), `basis`, `expectedCurrency`, `expectedUnits`, `loanCurrency` (the loan's currency; absent: INR) and `fxRates` (`{"USD": 83.5}`: 1 USD in the loan currency) when the statement may be in another currency |
 | Assessment: compliance certificate | `ASSESSMENT` | `COMPLIANCE_CERTIFICATE` | `asOfDate`, `cycleId` |
 | Assessment: stock statement | `ASSESSMENT` | `STOCK_STATEMENT` | `asOfDate` (month end), `expectedUnits` if the statement may not say lakh/crore |
 | Assessment: not sure which | `ASSESSMENT` | null | DPS classifies (one extra step) |
@@ -136,19 +137,21 @@ Event types that matter to CTS (all carry `jobId`, `payload.clientReference`):
 
 `completed` and `needs_review` are **both usable results**. Decide on the output, never on the event type:
 `result.status` is `NEEDS_REVIEW` whenever any item has `needsReview: true` (DPS is stricter in the output than
-in its own routing), and CTS's review screen shows every item and marks those. Nothing is applied automatically. If `result` is missing (it was larger than `DPS_EVENTS_PUSH_MAX_RESULT_KB`),
-`GET {resultUrl}` with the service token returns the full DPS result (`dps.result/1.0`); this is rare.
+in its own routing), and CTS's review screen shows every item and marks those. Nothing is applied automatically.
+`result` is always there in full on these two events; CTS never needs to call DPS back (`resultUrl` is for support).
 
 ## 4. The output (`payload.result`, `dps.app-result/1.0`)
 
 Every list item has `fieldId`, `confidence` (0-1 or null), `needsReview` and `evidence` `{page, quote, sheet,
-cell}`. A value DPS could not read is `null` with a warning; DPS never guesses. Blocks that do not apply to the
+cell, readBy}`: everything in the output was read from the document, and `readBy` says who read it (`RULES`, `AI`,
+`RULES_AND_AI`, or `PERSON`). The only values that come from CTS are the ones CTS sent (an amendment's `from` and
+`appliedCovenantId`, from `baseCovenants`). A value DPS could not read is `null` with a warning; DPS never guesses. Blocks that do not apply to the
 document are empty (`[]` or `null`).
 
 | Block | Filled for | CTS use |
 |---|---|---|
 | `documentProfile` | every document | type, legibility, key pages, signature, period, identifiers (borrower, CIN, loan account, facility), currency, units, issuer, missing required fields: the architect's "structural validation" |
-| `covenants[]` | agreement, sanction letter | `name`, `category`, `expression` (CTS formula language, CTS measure codes), `covenantMasterId` only when `matchStatus` is `MATCHED` (else `CANDIDATES` with `candidates[]`, or `NONE`: use the custom-covenant route), `frequency` (CTS `Frequency` enum; half-yearly is `CUSTOM` + `cron`), `startDate`; `possible: true` = a sentence DPS could not confirm as a duty, shown apart (a possible covenant the Document Agent read as a financial test comes as `FINANCIAL` with its expression, still `possible`) |
+| `covenants[]` | agreement, sanction letter | `name`, `category`, `expression` (the document's condition in DPS measure codes, for example `NET_LEVERAGE_RATIO <= 3.75`: CTS maps it to its own measure and library covenant and validates it), `frequency` (CTS `Frequency` enum; half-yearly is `CUSTOM` + `cron`), `startDate`; `possible: true` = a sentence DPS could not confirm as a duty, shown apart (a possible covenant the Document Agent read as a financial test comes as `FINANCIAL` with its expression, still `possible`) |
 | `scheduleTerms[]` | agreement, sanction letter | testing calendar, reporting deadlines, cure windows |
 | `agreementTerms[]` | sanction letter, agreement | sanctioned amount, tenor, interest rate, facility type |
 | `amendmentChanges[]`, `effectiveDate` | amendment, waiver | per `appliedCovenantId`: `ADDED`, `REMOVED`, `THRESHOLD_CHANGED`, `DEFINITION_CHANGED`, `SCHEDULE_CHANGED`, `WAIVED`, with `from` / `to`, `name` and a one-line `description` |
@@ -177,7 +180,6 @@ document are empty (`[]` or `null`).
 | `DPS_CORE_BASE_URL` | CTS base URL for the callback (through the CTS gateway or directly to covenant-service) |
 | `DPS_EVENTS_PUSH_PATH` | `/api/v1/dps/callbacks` |
 | `DPS_EVENTS_PUSH_SECRET` | Shared HMAC secret (vault); CTS verifies with it |
-| `DPS_EVENTS_PUSH_MAX_RESULT_KB` | 512 (default) |
 | `DPS_CORE_SERVICE_TOKEN` | Only if the CTS gateway requires a bearer token on the callback path |
 | `DPS_MAX_UPLOAD_MB` | 50 (default) |
 | Storage | The API container writes the store (`/dms/blobs`, read-write); workers read it (read-only). See `deploy/docker-compose.cts-dps.yml`. |
@@ -193,11 +195,13 @@ curl -sS -X POST "$DPS/dps/v1/documents" \
 
 Then watch the callback receiver, or `GET $DPS/dps/v1/jobs/{jobId}` with the same token.
 
-## 8. Library matching and formula checks (DPS calls CTS, read only)
+## 8. What DPS does not do (CTS does it)
 
-DPS matches each covenant to the CTS library so `covenantMasterId` and the CTS measure codes are right. It asks
-`GET /api/v1/dps-tools/covenant-library` first; the CTS app has no such route (it answers 500 or 404), so DPS reads
-CTS's own `GET /api/v1/covenants?active=true&size=200&page=N` (`referencedMeasures` = measure codes;
-CP-scoped custom covenants are skipped; at most 50 pages). Keys match exactly first, then without connector words
-(`DEBT_TO_EBITDA` = `DEBT_EBITDA`). Formulas are checked with `POST /api/v1/formulas/validate`. DPS reaches both on
-`DPS_CORE_BASE_URL` (covenant-service internal URL) with `DPS_CORE_SERVICE_TOKEN` when CTS requires one.
+DPS asks CTS nothing (architect's flow, 29 Nov 2026). So CTS:
+
+- matches each covenant to its own library and picks the `covenantMasterId` (DPS sends the name, metric, operator,
+  threshold, page and quote);
+- maps DPS's measure codes to its own and validates the formula with its own formula engine;
+- matches the identifiers DPS found (borrower, CIN, PAN, loan account, facility) to its master data: DPS reports each
+  one with match status `NONE`;
+- sends the loan currency and FX rates for statements in the request (`loanCurrency`, `fxRates`).

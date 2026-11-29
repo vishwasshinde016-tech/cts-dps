@@ -22,7 +22,6 @@ from dps.models import TraceEvent
 from dps.ops import observability as obs
 
 DPS = "dps"
-METHOD_NAMES = {"TEXT": "text", "OCR": "OCR", "DOCLING": "Docling", "BLANK": "blank", "NONE": "unreadable"}
 
 
 def add(db: Session, document_id: str, step: str, summary: str, *, actor: str = DPS, job_id: str | None = None,
@@ -36,12 +35,6 @@ def add(db: Session, document_id: str, step: str, summary: str, *, actor: str = 
     with obs.bound(document_id=document_id, job_id=job_id):
         obs.event(step, summary, actor=actor, **{k: v for k, v in detail.items() if isinstance(v, (str, int, float))})
 
-
-def _limit(p: dict) -> str:
-    if p.get("operator") is None or p.get("threshold") is None:
-        return ""
-    unit = f" {p['unit']}" if p.get("unit") and p["unit"] not in ("x", "%") else (p.get("unit") or "")
-    return f" {p['operator']} {p['threshold']:g}{unit}"
 
 
 def _quote(text: str | None) -> str:

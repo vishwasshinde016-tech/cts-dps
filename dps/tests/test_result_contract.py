@@ -123,7 +123,7 @@ def test_a_result_that_follows_the_contract_gets_no_format_warning():
 
     from dps import results
 
-    result = skills.run(load("covenants"), _job(), pages_model(AGREEMENT_PAGES), None, None, None)
+    result = skills.run(load("covenants"), _job(), pages_model(AGREEMENT_PAGES), None, None)
     results.flag_format(result)
     assert results.check_format(result) == []
     assert "RESULT_FORMAT" not in [w["code"] for w in result["warnings"]]
@@ -136,7 +136,7 @@ def test_a_result_that_breaks_the_contract_is_saved_with_a_warning(caplog):
 
     from dps import results
 
-    result = skills.run(load("covenants"), _job(), pages_model(AGREEMENT_PAGES), None, None, None)
+    result = skills.run(load("covenants"), _job(), pages_model(AGREEMENT_PAGES), None, None)
     result["fields"][0]["value"].pop("expression", None)
     result["document"]["coverage"]["ledger"]["entries"][0]["route"] = "SOMETHING_NEW"
     fields = len(result["fields"])

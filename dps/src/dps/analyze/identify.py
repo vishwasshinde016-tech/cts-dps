@@ -1,9 +1,8 @@
 """Identifiers (Phase 3): what borrower, facility, period, currency and units a document names, with evidence.
 
 Every candidate is found by pattern, checked by its validator (PAN format, GSTIN check digit, LEI ISO 17442
-mod-97, CIN, UDIN, real calendar dates) and then matched against the bank's master data through the Spring
-lookup tool (``spring_tools.lookup_identifiers``). DPS never assigns a document: it reports the match status
-(EXACT, STRONG, FUZZY, CONFLICT, NONE) and the DMS applies the mapping precedence.
+mod-97, CIN, UDIN, real calendar dates). DPS asks CTS nothing (architect's flow, 29 Nov 2026): every identifier is
+reported with match status NONE, and CTS matches it against its own master data.
 """
 
 from __future__ import annotations
@@ -293,28 +292,3 @@ def legibility(model: dict) -> float:
     if not pages:
         return 0.0
     return round(sum(float(p.get("quality", 0)) for p in pages) / len(pages), 3)
-
-
-MATCHABLE = {"FACILITY_ID", "LOAN_ACCOUNT", "CIN", "PAN", "GSTIN", "LEI", "BORROWER_NAME"}
-
-
-def match(found: list[Found], tools, context: dict | None,
-          correlation_id: str | None = None) -> tuple[list[dict], list[dict]]:
-    """Identifier results with match status from Spring's lookup tool; warnings when the tool is unavailable."""
-    items = [(str(i), f.kind, f.value) for i, f in enumerate(found) if f.kind in MATCHABLE]
-    answers = tools.lookup_identifiers(items, context, correlation_id) if (tools is not None and items) else {}
-    warnings: list[dict] = []
-    out = []
-    for i, f in enumerate(found):
-        a = answers.get(str(i))
-        if a is None:
-            out.append(f.as_result("NONE"))
-            continue
-        if not a.available:
-            if not warnings:
-                warnings.append({"code": "SPRING_UNAVAILABLE",
-                                 "message": "Master-data lookup unavailable; identifiers not matched."})
-            out.append(f.as_result("NONE"))
-            continue
-        out.append(f.as_result(a.status or "NONE", [str(c.get("entityId")) for c in a.candidates]))
-    return out, warnings

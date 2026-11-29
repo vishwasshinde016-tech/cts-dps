@@ -34,9 +34,7 @@ def _db_now(db: Session):
     from sqlalchemy import func
 
     dialect = db.get_bind().dialect.name
-    if dialect == "mysql":
-        return func.utc_timestamp(6)
-    return func.sysutcdatetime() if dialect == "mssql" else func.current_timestamp()
+    return func.utc_timestamp(6) if dialect == "mysql" else func.current_timestamp()
 
 
 def emit(db: Session, type_: str, *, tenant_id: str = "default", job_id: str | None = None,
@@ -76,8 +74,8 @@ def view(event: EventFeed) -> dict:
     }
 
 
-# A missing ``seq`` younger than this may be an event whose transaction has not committed yet (SQL Server hands out
-# IDENTITY values at insert, transactions commit in any order). Older gaps are rollbacks or identity-cache jumps.
+# A missing ``seq`` younger than this may be an event whose transaction has not committed yet (MySQL hands out
+# AUTO_INCREMENT values at insert, transactions commit in any order). Older gaps are rollbacks or identity-cache jumps.
 GAP_SETTLE_SECONDS = 300  # 5 minutes: longer than any DPS transaction that writes an event
 
 

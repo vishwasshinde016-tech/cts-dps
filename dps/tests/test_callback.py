@@ -75,15 +75,15 @@ def test_a_certificate_sent_with_the_one_api_comes_back_with_its_result(client, 
         jsonschema.Draft202012Validator(_schema("event"), registry=_registry()).validate(event)
 
 
-def test_a_big_result_travels_as_its_url_only(client, app, settings, tmp_path):
+def test_the_result_always_travels_in_full(client, app, settings, tmp_path):
+    # the callback is CTS's only way to get the result (architect's flow): never a URL to fetch instead
     upload(client, text_pdf([CERTIFICATE]), certificate_request(), "cert-key-0002")
     received: list = []
     w = run(app, settings, tmp_path, received)
-    settings.events_push_max_result_kb = 0  # nothing fits
     w._push_after = 0
     w.push_events()
     final = next(e for e in events_of(received) if e["type"].startswith("dps.extraction."))
-    assert "result" not in final["payload"] and final["payload"]["resultUrl"]
+    assert final["payload"]["result"]["certificateStatuses"]
 
 
 def test_cts_down_loses_nothing_and_keeps_the_order(client, app, settings, tmp_path):
@@ -120,7 +120,7 @@ def test_a_shadow_job_never_carries_a_result(client, app, settings):
         feed.emit_for_job(s, "dps.extraction.shadow", job, {"resultUrl": "/x"})
         s.commit()
         events, _ = feed.read(s, 0, 50)
-        out = callback.enrich(s, events, "1", 512)
+        out = callback.enrich(s, events, "1")
     shadow = next(e for e in out if e["type"] == "dps.extraction.shadow")
     assert "result" not in shadow["payload"] and shadow["payload"]["clientReference"] == "cts-cert-1"
 
@@ -154,7 +154,8 @@ def test_production_refuses_unsigned_callbacks():
     from dps.settings import Settings
 
     with pytest.raises(ValidationError, match="DPS_EVENTS_PUSH_SECRET"):
-        Settings(env="prod", events_push_path="/api/v1/dps/callbacks", events_push_secret="")
+        Settings(env="prod", database_url="mysql+pymysql://dps_app:x@db/cov_monitoring",
+                 events_push_path="/api/v1/dps/callbacks", events_push_secret="")
     assert Settings(env="dev", events_push_path="/cb").events_push_secret == ""
 
 
@@ -170,3 +171,24 @@ def test_the_scheduler_thread_pushes_while_job_threads_only_run_jobs(client, app
     stop = {"flag": False}
     run_scheduler(w, stop, sleep=lambda _: stop.update(flag=True))  # one tick
     assert [e["type"] for e in events_of(received)][-1].startswith("dps.extraction.")
+
+
+def test_a_result_that_cannot_be_built_does_not_hold_back_later_callbacks(client, app, settings, tmp_path,
+                                                                          monkeypatch):
+    upload(client, text_pdf([CERTIFICATE]), certificate_request(), "cert-key-0010")
+    received: list = []
+    w = run(app, settings, tmp_path, received)
+
+    def broken(*_args, **_kwargs):
+        raise KeyError("figures")
+
+    monkeypatch.setattr("dps.app_view.app_view", broken)
+    w._push_after = 0
+    w.push_events()
+    done = [e for e in events_of(received) if e["type"].startswith("dps.extraction.")]
+    assert done and "result" not in done[-1]["payload"]
+    assert done[-1]["payload"]["resultError"] == "RESULT_UNAVAILABLE"
+    from dps.models import PushCursor, control_key
+
+    with app.state.db.session_factory() as s:  # the cursor moved past it: later events are not stuck behind it
+        assert s.get(PushCursor, control_key(PushCursor, "spring")).seq == max(e["seq"] for e in events_of(received))

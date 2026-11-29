@@ -44,7 +44,8 @@ Full contract: `docs/cts-dps/integration-team/one-api/README.md` in the DPS repo
   `request` = `{"purpose": "ONBOARDING|AMENDMENT|ASSESSMENT", "documentType": null|"LOAN_AGREEMENT"|"SANCTION_LETTER"|
   "AMENDMENT"|"WAIVER_CONSENT"|"FINANCIAL_STATEMENT"|"COMPLIANCE_CERTIFICATE"|"STOCK_STATEMENT", "cpId": "...",
   "clientReference": "<your upload row id>", "asOfDate": "YYYY-MM-DD" (assessment), "baseCovenants": [...]
-  (amendment, required)}`. Unknown fields are refused (400).
+  (amendment, required), "loanCurrency": "INR" and "fxRates": {"USD": 83.5} (financial statements)}`. Unknown fields
+  are refused (400). **DPS asks CTS nothing**: whatever it needs comes in this one request.
 - **Answer:** `202` (new job) or `200` (same request again, or the same file already read for this CP):
   `{"jobId", "documentVersionId", "status", "duplicate", "clientReference"}`.
 - **Errors:** 400 (`VALIDATION_FAILED`, `INVALID_INPUT`, `BASE_REQUIRED`, `UNSUPPORTED_FORMAT`, `EMPTY_FILE`),
@@ -152,6 +153,9 @@ in your style or apply it; keep the behaviour below.
      (`AppliedCovenantRepository.findByCpIdOrderByIdAsc`): `appliedCovenantId` = applied id, `name` = master name,
      `expression` = per-CP condition else master condition (only when <= 2000 chars), `category` = master category.
      No active covenants -> 409 `NO_ACTIVE_COVENANTS` ("Onboard it first");
+   - for a FINANCIAL_STATEMENT set `loanCurrency` from the CP's loan currency and `fxRates` from CTS's FX rates
+     (every rate to the loan currency CTS has for the period end); DPS converts with them and holds a statement in a
+     currency with no rate (`CURRENCY_DIFFERS`);
    - store the bytes with the existing `FileUploadClient.upload` (502 `FILE_UPLOAD_FAILED` on failure);
    - save a `pending` row whose `request_json` holds the DPS request (`clientReference` = the row id).
 4. **`DpsDispatcher`** (`@Scheduled(fixedDelayString = "${covenant.dps.dispatch-delay-ms:3000}")`): for each due id,
@@ -166,7 +170,7 @@ in your style or apply it; keep the behaviour below.
    `@Transactional`): unprocessed events in `seq` order, 100 at a time. For each event, update **every** submission
    with that `dps_job_id` plus the one whose id = `payload.clientReference` (the same file sent twice gets one DPS
    job): completed/needs_review -> `done` if `result.status == "DONE"` else `needs_review`, store `result` JSON
-   (if `result` is missing it was too large: keep the state and note "read resultUrl"); shadow -> `failed`
+   (`result` is always there in full); shadow -> `failed`
    "DPS is in shadow mode: no result"; failed/dead/cancelled -> `failed` with `errorCode: message`. Other types:
    ignore. A bad event is logged and marked processed so it never blocks the queue.
 7. **`DpsDocumentController`** under `/api/v1/credit-proposals/{cpId}/dps-documents`:
@@ -174,14 +178,15 @@ in your style or apply it; keep the behaviour below.
    `GET` (list, newest first); `GET /{submissionId}` (404 unless it belongs to that CP). View:
    `{id, cpId, purpose, documentType, fileName, state, dpsJobId, error, uploadedBy, uploadedAt, updatedAt, result}`.
    Apply the same CP access check as the rest of the CP screens before every call (see issue C8).
-8. **DPS calls back into CTS** (read only): `GET /api/v1/covenants?active=true&size=200&page=N` to match covenants to
-   your library (`referencedMeasures` are the measure codes) and `POST /api/v1/formulas/validate` to check
-   formulas. Both exist today. DPS must be able to reach them on the internal covenant-service URL with its service
-   credential (see C8 for the gateway).
+8. **DPS never calls CTS except the callback.** It does not read your covenant library, validate formulas or look up
+   master data. CTS does that itself: match each DPS covenant to a library master (name, metric, `referencedMeasures`),
+   map DPS's measure code in `expression` (`NET_LEVERAGE_RATIO <= 3.75`) to your own (`NET_LEVERAGE`) and validate it
+   with your formula engine before it is applied; match the identifiers in `documentProfile` (all reported with match
+   status `NONE`) to your master data.
 
 ## 5. Network and security
 
-- DPS -> CTS callback and read-only calls go to the **internal covenant-service URL**, not the user-facing gateway;
+- DPS -> CTS: only the callback, to the **internal covenant-service URL**, not the user-facing gateway;
   allow only the DPS address range; the callback is authenticated by its signature.
 - CTS -> DPS: HTTPS in the target environment, service token from the vault.
 - DPS settings Ops must set: `DPS_AUTH_MODE=SERVICE_TOKEN`, `DPS_SERVICE_TOKEN_SHA256`, `DPS_SERVICE_ALLOWED_NETWORKS`,
@@ -201,7 +206,7 @@ in your style or apply it; keep the behaviour below.
    - poll `GET` every 5 s **only while** some upload is `pending` or `sent` (`refetchInterval` returning false
      otherwise);
    - the result of the selected upload: document profile line; covenants table (name + `possible` badge, condition,
-     frequency/cron, library id or match status, evidence page + quote, check/ok badge, action button); changes table
+     frequency/cron, evidence page + quote + `readBy` (rules, AI, both), check/ok badge, action button); changes table
      (covenant `name`, "applied <id>" or "not a covenant of this CP", change + `description`, from, to, effective
      date, evidence); certificate table (covenant, figure, declared badge); stock statement table; figures table;
      schedule and agreement terms line; warning count and codes.
@@ -211,17 +216,19 @@ in your style or apply it; keep the behaviour below.
 3. Place it:
    - **Onboarding wizard** (`CpOnboardingWizard.tsx`, the "Review & configure" step, above the grid), purpose
      ONBOARDING, with `onUseCovenant`:
-     - `MATCHED` and the master is **already applied** to the CP (row `alreadyApplied` or in `appliedMasterIds`):
+     - the action opens a picker of CTS library covenants, filtered by the DPS covenant's name and metric (CTS does the
+       matching; DPS sends no library id). The person picks one, or "none fits";
+     - picked and the master is **already applied** to the CP (row `alreadyApplied` or in `appliedMasterIds`):
        change nothing; show "<name> is already applied to this CP. The document reads "<expression>". To change the
        applied covenant, upload the document as an amendment on the CP page." (A second apply would collide.)
-     - `MATCHED`, not applied: add the master with the existing `addFromLibrary` (fetch it with
-       `covenantsApi.getOne`) if missing, then set the row's `conditionOverride` (FINANCIAL only), frequency, cron
-       (CUSTOM), start date; show "added to the grid from the document. Review it before applying." Do not select it
-       automatically and do not change the selection of other rows.
-     - `CANDIDATES`: let the person pick one of `candidates`, then as MATCHED.
-     - `NONE`: open the existing "Add custom covenant" modal **prefilled** (pass an `initial` prop): name, definition =
-       expression (AUTO when FINANCIAL with an expression, else MANUAL with the text), frequency/cron, start date. The
-       person edits and saves through the existing custom-covenant route, whose formula validation applies.
+     - picked, not applied: add the master with the existing `addFromLibrary` (fetch it with `covenantsApi.getOne`) if
+       missing, then set the row's `conditionOverride` (FINANCIAL only: DPS's condition with your measure code,
+       validated by your formula engine), frequency, cron (CUSTOM), start date; show "added to the grid from the
+       document. Review it before applying." Do not select it automatically and do not change other rows.
+     - "none fits": open the existing "Add custom covenant" modal **prefilled** (pass an `initial` prop): name,
+       definition = expression (AUTO when FINANCIAL with an expression, else MANUAL with the text), frequency/cron,
+       start date. The person edits and saves through the existing custom-covenant route, whose formula validation
+       applies.
      - `possible: true` items: show them, never preselected.
    - **CP detail page** (`CpDetailPage.tsx`), purpose AMENDMENT. Show the panel **whether or not** the monitoring list
      shows covenants for the signed-in user (that list is scoped by RM ownership; the backend already refuses a CP
@@ -254,9 +261,9 @@ in your style or apply it; keep the behaviour below.
 - `DpsSubmissionService`: purpose/type validation, empty / too large file, amendment with and without active
   covenants, baseCovenants content.
 - `DpsDocumentController`: ownership denied, wrong CP for a submission id (404).
-- Frontend (Vitest): upload calls the API; polling stops when nothing is pending; MATCHED already-applied shows the
-  message and changes no row; MATCHED not applied adds an unselected row with the override; NONE opens the prefilled
-  modal; `possible` badge shown.
+- Frontend (Vitest): upload calls the API; polling stops when nothing is pending; a picked master already applied
+  shows the message and changes no row; a picked master not applied adds an unselected row with the override; "none
+  fits" opens the prefilled modal; `possible` badge shown.
 - Dev: a WireMock stub for `POST /dps/v1/documents` (202 body from the README) and a test helper that posts a
   signed callback, so the dev profile runs without DPS.
 
@@ -288,7 +295,7 @@ ones you fix and which ones are already handled in your environment.
 | C4 | Table name case | `V13` creates `COV_BORROWER_CP_DATA` (upper case); Spring's naming strategy reads `cov_borrower_cp_data`; on MySQL on Linux (case-sensitive, e.g. AWS RDS) the onboarding grid is always empty | Create the table in lower case (the convention everywhere else) |
 | C5 | File download limited to 256 KB | `FileUploadClient.download()` fails with `DataBufferLimitException` for any file > 256 KB (WebClient default buffer); breaks evidence downloads today and the DPS dispatcher | `fileUploadWebClient`: `.codecs(c -> c.defaultCodecs().maxInMemorySize(64 MB))` |
 | C6 | Upload limited to 1 MB | no `spring.servlet.multipart.*` settings: Spring's default 1 MB applies to every multipart upload (evidence, certificates, DPS) | `max-file-size: 50MB`, `max-request-size: 55MB` |
-| C7 | Unknown routes answer 500 | `GET /api/v1/dps-tools/covenant-library` (not a route) -> `500 INTERNAL_ERROR` "An unexpected error occurred" (`NoResourceFoundException` handled as a generic error) | Map `NoResourceFoundException` / `NoHandlerFoundException` to 404 in `GlobalExceptionHandler` |
+| C7 | Unknown routes answer 500 | `GET /api/v1/no-such-route` (not a route) -> `500 INTERNAL_ERROR` "An unexpected error occurred" (`NoResourceFoundException` handled as a generic error) | Map `NoResourceFoundException` / `NoHandlerFoundException` to 404 in `GlobalExceptionHandler` |
 | C8 | Gateway does not enforce login; identity comes from a client header | every `/api/v1/**` route is `permitAll` in the gateway; `GET /api/v1/credit-proposals/CP-1001/dps-documents` through the gateway without a token -> 200; covenant-service trusts `X-User` from the request | Require a valid access token on `/api/v1/**` (except login/refresh), drop any client `X-User` and set it from the verified token in the gateway; keep the DPS callback on the internal covenant-service URL only |
 | C9 | Two services do not build as runnable jars | `api-gateway` and `auth-service` jars (20 KB / 153 KB) start with "no main manifest attribute": the parent POM declares `spring-boot-maven-plugin` only in `pluginManagement` | Add the plugin to each service's `<build><plugins>` (or run `spring-boot:repackage`) |
 | C10 | Build scripts point to a missing folder | `build.bat` / `start.bat` use `backend\`; the repo has `covenant-service`, `auth-service`, `api-gateway` | Update the scripts |

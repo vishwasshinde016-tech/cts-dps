@@ -100,7 +100,7 @@ def test_without_a_model_the_rules_read_and_unread_values_go_to_review():
     from dps.skills import runner as skills
 
     result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of("Dear Sir, a letter with no terms."),
-                        None, None)
+                        None)
     assert result["status"] == "NEEDS_REVIEW" and "NOTHING_FOUND" in result["document"]["reasons"]
     assert result["usage"] is None and result["pipeline"]["models"] is None
 
@@ -114,6 +114,6 @@ def test_unreadable_scanned_pages_go_to_a_person():
 
     model = model_of("Sanctioned limit: Rs. 5 crore", "~~ ## ..")
     model["pages"][1].update(quality=0.1, method="OCR", sourceMethod="OCR")
-    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model, None, None)
+    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model, None)
     assert result["status"] == "NEEDS_REVIEW" and "UNREADABLE_PAGES" in result["document"]["reasons"]
     assert "2" in next(w["message"] for w in result["warnings"] if w["code"] == "UNREADABLE_PAGES")

@@ -22,6 +22,7 @@ import random
 import re
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -31,13 +32,56 @@ import jsonschema
 import yaml
 
 from dps.agent import usage
-from dps.integrations.spring_tools import CircuitBreaker
 from dps.ops import observability as obs
 
 log = logging.getLogger(__name__)
 
 Completion = Callable[[list[dict]], str]
 BACKOFF = (2.0, 8.0, 30.0)
+
+
+class CircuitBreaker:
+    """Opens after ``threshold`` failures inside ``window`` seconds and stays open for ``cooldown`` seconds.
+    After the cool-down one trial call is let through (half-open); success closes it, failure re-opens it."""
+
+    def __init__(self, threshold: int = 5, window: float = 60.0, cooldown: float = 30.0,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.threshold, self.window, self.cooldown, self._clock = threshold, window, cooldown, clock
+        self._failures: deque[float] = deque()
+        self._opened_at: float | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def state(self) -> str:
+        with self._lock:
+            return self._state()
+
+    def _state(self) -> str:
+        if self._opened_at is None:
+            return "CLOSED"
+        return "HALF_OPEN" if self._clock() - self._opened_at >= self.cooldown else "OPEN"
+
+    def allow(self) -> bool:
+        with self._lock:
+            return self._state() != "OPEN"
+
+    def success(self) -> None:
+        with self._lock:
+            self._failures.clear()
+            self._opened_at = None
+
+    def failure(self) -> None:
+        with self._lock:
+            now = self._clock()
+            if self._opened_at is not None:  # a failed half-open trial re-opens the breaker
+                self._opened_at = now
+                return
+            self._failures.append(now)
+            while self._failures and now - self._failures[0] > self.window:
+                self._failures.popleft()
+            if len(self._failures) >= self.threshold:
+                self._opened_at = now
+                log.warning("circuit opened after %d failures", len(self._failures))
 
 
 class GatewayError(RuntimeError):
@@ -522,11 +566,11 @@ def _live_gateway(settings, session_factory=None) -> Gateway:  # pragma: no cove
     def route_paused(name: str) -> bool:
         from sqlalchemy.exc import SQLAlchemyError
 
-        from dps.models import AiRoutePause
+        from dps.models import AiRoutePause, control_key
 
         try:
             with session_factory() as db:
-                return db.get(AiRoutePause, name) is not None
+                return db.get(AiRoutePause, control_key(AiRoutePause, name)) is not None
         except SQLAlchemyError:
             log.warning("AI route state unavailable; temporarily holding route %s", name)
             return True

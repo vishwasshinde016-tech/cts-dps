@@ -58,26 +58,24 @@ jobs:
           python ../golden-set/predict.py --out ../golden-predictions-ai --pipeline --parser warm --parallel 4 --document AGR-011 --replies ../golden-set/replies
           python ../golden-set/evaluate.py --predictions ../golden-predictions-ai --statuses SYNTHETIC --document AGR-011
 
-  # Production DPS runs on SQL Server; SQLite hides dialect bugs.
-  dps-sqlserver:
-    name: DPS on SQL Server
+  # Production DPS shares the CTS MySQL database (cov_monitoring); SQLite hides dialect bugs.
+  dps-mysql:
+    name: DPS on MySQL
     runs-on: ubuntu-latest
     services:
-      sqlserver:
-        image: mcr.microsoft.com/mssql/server:2022-CU15-ubuntu-22.04
+      mysql:
+        image: mysql:8.4.8
         env:
-          ACCEPT_EULA: "Y"
-          MSSQL_SA_PASSWORD: Ci-only-Passw0rd
-        ports: ["1433:1433"]
+          MYSQL_ROOT_PASSWORD: ci-only-passw0rd
+        ports: ["3306:3306"]
         options: >-
-          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -b -S localhost -U sa -P Ci-only-Passw0rd -Q 'SELECT 1'"
+          --health-cmd "mysqladmin ping -uroot -pci-only-passw0rd"
           --health-interval 10s --health-timeout 5s --health-retries 12
     defaults:
       run:
         working-directory: dps
     env:
-      DPS_TEST_DATABASE_URL: mssql+pymssql://sa:Ci-only-Passw0rd@localhost:1433/dps_test
-      DPS_DATABASE_URL: mssql+pymssql://sa:Ci-only-Passw0rd@localhost:1433/dps_migrations
+      DPS_TEST_DATABASE_URL: mysql+pymysql://root:ci-only-passw0rd@127.0.0.1:3306/dps_test
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
@@ -86,17 +84,19 @@ jobs:
           cache: pip
           cache-dependency-path: dps/pyproject.toml
       - name: Install
-        run: pip install -e ".[dev,mssql]"
-      - name: Create databases
+        run: pip install -e ".[dev,mysql]"
+      - name: The one CTS database script matches the models
         run: |
-          python - <<'PY'
-          import pymssql
-          conn = pymssql.connect("localhost", "sa", "Ci-only-Passw0rd", autocommit=True)
-          for name in ("dps_test", "dps_migrations"):
-              conn.cursor().execute(f"CREATE DATABASE {name}; ALTER DATABASE {name} SET READ_COMMITTED_SNAPSHOT ON")
-          PY
-      - name: Migrations, and no drift from the models
-        run: alembic upgrade head && alembic check
+          python migrations/mysql_bootstrap.py update | diff - ../cts-integration/db/cts-db-update.sql
+          python migrations/mysql_bootstrap.py rollback | diff - ../cts-integration/db/cts-db-rollback.sql
+      - name: The database script and its rollback on the office schema (strict server, no shortcuts)
+        env:
+          MYSQL: mysql -h127.0.0.1 -uroot
+          MYSQL_PWD: ci-only-passw0rd
+        run: |
+          $MYSQL -e "CREATE DATABASE dps_test; CREATE DATABASE cov_monitoring;"
+          $MYSQL cov_monitoring < tests/fixtures/cts-office-schema.sql
+          bash ../cts-integration/test/test-db-script.sh
       - name: Tests
         run: pytest --no-cov
 

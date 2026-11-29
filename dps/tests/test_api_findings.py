@@ -78,7 +78,7 @@ def test_event_catalogue_lists_the_payload_the_code_sends(client, app):
     job_id = submit(client, request_body(app)).json()["jobId"]
     with app.state.db.session_factory() as db:
         job = db.get(Job, job_id)
-        jobs.finish(db, job, jobs.NEEDS_REVIEW, payload={"skillPack": "covenants/3.1.0", "fields": 3})
+        jobs.finish(db, job, jobs.NEEDS_REVIEW, payload={"skillPack": "covenants/3.1.1", "fields": 3})
     sent, _ = feed.read(app.state.db.session_factory(), 0, 50)
     by_type = {e["type"]: set(e["payload"]) for e in sent}
     for kind in ("dps.job.accepted", "dps.extraction.needs_review"):

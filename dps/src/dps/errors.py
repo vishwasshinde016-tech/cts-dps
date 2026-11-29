@@ -32,10 +32,16 @@ def not_found(what: str = "Resource") -> ApiError:
     return ApiError(404, "NOT_FOUND", f"{what} not found")
 
 
+# MySQL: lock wait timeout, deadlock, server gone away, connection lost during a query. All pass on a retry.
+TRANSIENT_DB_CODES = (1205, 1213, 2006, 2013)
+
+
 def is_lock_conflict(exc: BaseException) -> bool:
-    """A transaction lost to a concurrent one: SQL Server deadlock (1205) or lock timeout (1222), SQLite lock."""
-    text = str(getattr(exc, "orig", exc))
-    return "1205" in text or "1222" in text or "deadlock" in text.lower() or "database is locked" in text
+    """A failure that passes on a retry: a lost lock (MySQL 1205/1213, SQLite "locked") or a dropped connection
+    (2006/2013). The caller is told 503 + Retry-After; the one API's Idempotency-Key makes the retry safe."""
+    orig = getattr(exc, "orig", exc)
+    code = orig.args[0] if getattr(orig, "args", None) else None
+    return code in TRANSIENT_DB_CODES or "database is locked" in str(orig)
 
 
 def install(app: FastAPI) -> None:

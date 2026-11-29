@@ -3,6 +3,7 @@
 | File | What it is |
 | --- | --- |
 | `dps-jobs-api.yaml` | **CTS job API** (Phase 1 of the CTS DPS design): jobs, batches, event feed, catalogue, ops, plus the 2 bank-app compatibility endpoints |
+| `spring-tools.yaml` | **DPS to CTS**: the signed result callback, the only call DPS makes to CTS (architect's flow, 29 Nov 2026) |
 | `schemas/*.json` | JSON Schemas of the CTS job API: `job-request`, `job-status`, `result`, `page-model`, `event` |
 | `catalogues/errors.yaml` | Every error code the CTS job API returns or records, with its class, HTTP status and user message |
 | `catalogues/events.yaml` | Every event on `GET /dps/v1/events` |

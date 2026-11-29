@@ -4,13 +4,13 @@ The bank app (covenant-service) takes ``value.expression`` as the per-CP conditi
 formula language is ``MEASURE OP NUMBER`` with the app's own measure codes (``INTEREST_COVER``, ``NET_LEVERAGE`` ...),
 ``==`` for equality, plain decimal numbers, amounts in INR crore and percentages as points. So:
 
-- the expression always carries the **document's** operator and threshold (never the library master's formula; that
-  one stays in ``libraryMatch.expression`` for comparison);
-- the measure is the app's code from the library match (its ``metricKeys`` or its own formula), else DPS's metric;
+- the expression always carries the **document's** operator and threshold;
+- the measure is DPS's metric (DPS asks CTS nothing, architect's flow, 29 Nov 2026: CTS maps it to its own measure);
+  a reviewer's chosen measure (api/review.py) wins;
 - no expression is written for an unknown metric (OTHER), an unreadable operator, a missing threshold or an amount
   that cannot be expressed in INR crore;
 - ``value.mapping`` says whether one plain formula is the whole covenant (``mappable``) and, when not, why: a condition,
-  a qualifier, another obligor, a step-down schedule, an amount in another currency, a formula the app refused.
+  a qualifier, another obligor, a step-down schedule, an amount in another currency.
 """
 
 from __future__ import annotations
@@ -18,8 +18,6 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 from decimal import Decimal
-
-from dps.skills.common import issue
 
 # Operators the contract allows, from what the rules and the agent write.
 _OPERATORS = {
@@ -33,7 +31,6 @@ _OPERATORS = {
 }
 APP_OPERATOR = {">=": ">=", ">": ">", "<=": "<=", "<": "<", "=": "=="}
 _IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
-_LEADING_MEASURE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:>=|<=|==|!=|>|<)")
 SCALE = {"crore": 1e7, "crores": 1e7, "cr": 1e7, "lakh": 1e5, "lakhs": 1e5, "lac": 1e5, "lacs": 1e5,
          "million": 1e6, "mn": 1e6, "billion": 1e9, "bn": 1e9, "thousand": 1e3, "rupee": 1.0, "rupees": 1.0}
 AMOUNT_METRICS = {"MIN_TANGIBLE_NET_WORTH", "MIN_NET_WORTH", "MINIMUM_LIQUIDITY", "MIN_EBITDA",
@@ -162,76 +159,11 @@ def is_amount(value: dict) -> bool:
             or str(value.get("metric") or "").upper() in AMOUNT_METRICS)
 
 
-# ---------------------------------------------------------------------------------------------------- library match
-
-def _norm(text) -> str:
-    return re.sub(r"[^a-z0-9]", "", str(text or "").lower())
-
-
-_CONNECTORS = {"to", "of", "and", "the"}
-
-
-def _loose(text) -> str:
-    """The key without connector words: DEBT_TO_EBITDA and DEBT_EBITDA (the bank app's code) are the same measure."""
-    return "".join(w for w in re.findall(r"[a-z0-9]+", str(text or "").lower()) if w not in _CONNECTORS)
-
-
-def library_index(items: list) -> dict[str, list[dict]]:
-    """key -> library items (each once). Keys: name, aliases, metricKeys. Items without an id are skipped; null lists
-    are empty lists (the app's JSON may send them)."""
-    index: dict[str, list[dict]] = {}
-    for item in items or []:
-        if not isinstance(item, dict) or not item.get("id"):
-            continue
-        keys = [item.get("name"), *(item.get("aliases") or []), *(item.get("metricKeys") or [])]
-        for key in keys:
-            for k in {_norm(key), "~" + _loose(key)}:  # "~": the loose form, looked up only after the exact one
-                if k.strip("~") and all(x["id"] != item["id"] for x in index.get(k, [])):
-                    index.setdefault(k, []).append(item)
-    return index
-
-
-def _words(text) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", str(text or "").lower()) if len(w) > 2}
-
-
-def match_library(f: dict, index: dict[str, list[dict]]) -> tuple[dict | None, list[dict]]:
-    """(the library item for this covenant, or None; the candidates when several fit equally). Looked up by the
-    taxonomy code, the metric, the other codes read for the same sentence, then the name. When one key fits several
-    library items (two masters on DSCR), the one whose name shares most words with the covenant's name wins; a tie is
-    left to a person."""
-    value = f.get("value") or {}
-    keys = [value.get("code"), value.get("metric"), *(value.get("alsoCodes") or []), f.get("name")]
-    lookups = [_norm(k) for k in keys if k] + ["~" + _loose(k) for k in keys if k]
-    for key in lookups:
-        found = index.get(key) if key.strip("~") else None
-        if not found:
-            continue
-        if len(found) == 1:
-            return found[0], []
-        mine = _words(f.get("name")) | _words(value.get("metric"))
-        scored = sorted(((len(mine & _words(x.get("name"))), x) for x in found), key=lambda s: -s[0])
-        if scored[0][0] > scored[1][0]:
-            return scored[0][1], []
-        return None, [x for s, x in scored if s == scored[0][0]]
-    return None, []
-
-
-def app_measure(f: dict, hit: dict | None) -> str | None:
-    """The app's measure code for this covenant: the library item's single metric key, the one equal to DPS's metric,
-    the measure its own formula starts with; DPS's metric when there is no library match."""
+def app_measure(f: dict, measure: str | None = None) -> str | None:
+    """The measure code for this covenant: a reviewer's chosen ``measure``, else DPS's metric when a formula can name
+    it."""
     metric = (f.get("value") or {}).get("metric")
-    if hit:
-        keys = [k for k in hit.get("metricKeys") or [] if isinstance(k, str) and _IDENT.match(k)]
-        if len(keys) == 1:
-            return keys[0]
-        same = [k for k in keys if _norm(k) == _norm(metric)]
-        if same:
-            return same[0]
-        m = _LEADING_MEASURE.match(str(hit.get("expression") or ""))
-        if m:
-            return m.group(1)
-    return metric if usable_metric(metric) else None
+    return measure or (metric if usable_metric(metric) else None)
 
 
 # ---------------------------------------------------------------------------------------------------- the formula
@@ -249,7 +181,7 @@ def _scope_constraints(value: dict, reasons: list[str], notes: list[str]) -> Non
         notes.append(f"BASIS: tested on {scope['basis'].lower()} figures")
 
 
-def build(f: dict, hit: dict | None, as_of: date | None = None) -> dict:
+def build(f: dict, measure: str | None = None, as_of: date | None = None) -> dict:
     """Sets ``value.expression`` (or None) and ``value.mapping`` on one covenant field; returns the mapping."""
     value = f["value"]
     reasons: list[str] = []
@@ -268,7 +200,7 @@ def build(f: dict, hit: dict | None, as_of: date | None = None) -> dict:
         reasons.append("STEP_DOWN: the threshold changes over time; the formula uses the level in force "
                        + (f"since {since}" if since else "(no date read: the first level)"))
     unit = str(value.get("unit") or "").strip().upper()
-    measure = app_measure(f, hit)
+    measure = app_measure(f, measure)
     expression = None
     app_unit = None
     if not isinstance(threshold, (int, float)) or isinstance(threshold, bool):
@@ -299,44 +231,11 @@ def build(f: dict, hit: dict | None, as_of: date | None = None) -> dict:
     return mapping
 
 
-def apply(fields: list[dict], library: list | None, checks: dict | None = None, as_of: date | None = None) -> None:
-    """Library match, formula and mapping for every covenant field (``checks``: the app's formula checks by field id,
-    applied afterwards with :func:`record_checks`)."""
+def apply(fields: list[dict], as_of: date | None = None) -> None:
+    """Formula and mapping for every covenant field, in DPS's measure codes. DPS asks CTS nothing: CTS matches the
+    covenant to its own library and builds its own formula from metric, operator and threshold."""
     from dps.skills.covenants.codes import COVENANT_GROUPS
 
-    index = library_index(library or [])
     for f in fields:
-        if f.get("group") not in COVENANT_GROUPS or not isinstance(f.get("value"), dict):
-            continue
-        hit, candidates = match_library(f, index) if index else (None, [])
-        if hit:
-            f["libraryMatch"] = {"covenantMasterId": hit["id"], "expression": hit.get("expression"),
-                                 "name": hit.get("name")}
-        elif candidates:
-            f["libraryMatch"] = {"covenantMasterId": None, "expression": None,
-                                 "candidates": [{"covenantMasterId": c["id"], "name": c.get("name")}
-                                                for c in candidates]}
-            f.setdefault("issues", []).append(issue(
-                "LIBRARY_AMBIGUOUS", "several library covenants fit: " + ", ".join(
-                    str(c.get("name") or c["id"]) for c in candidates)[:200] + "; a person picks one"))
-            f["status"] = "NEEDS_REVIEW"
-        build(f, hit, as_of)
-
-
-def record_checks(fields: list[dict], checks: dict) -> None:
-    """The app's verdict on each formula: an invalid one is not mappable, and the field goes to a person."""
-    for f in fields:
-        c = checks.get(f.get("id"))
-        mapping = (f.get("value") or {}).get("mapping") if isinstance(f.get("value"), dict) else None
-        if c is None or mapping is None:
-            continue
-        if not c.available:
-            f["issues"].append(issue("SPRING_UNAVAILABLE", "formula not validated in Core"))
-            f["status"] = "NEEDS_REVIEW"
-        elif not c.valid:
-            message = "; ".join(str(e.get("message") or e.get("code")) if isinstance(e, dict) else str(e)
-                                for e in c.errors)[:300]
-            f["issues"].append(issue("FORMULA_INVALID", message or "Core rejected the formula"))
-            f["status"] = "NEEDS_REVIEW"
-            mapping["mappable"] = False
-            mapping["reasons"].append("FORMULA_INVALID: the app refused the formula")
+        if f.get("group") in COVENANT_GROUPS and isinstance(f.get("value"), dict):
+            build(f, as_of=as_of)

@@ -14,9 +14,8 @@ RUN useradd --system --create-home --uid 10001 dps && apt-get -o Acquire::Retrie
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
-COPY alembic.ini ./
 COPY migrations ./migrations
-RUN pip install --no-cache-dir ".[worker,mssql,mysql]" \
+RUN pip install --no-cache-dir ".[worker,mysql]" \
     && if [ "$INSTALL_HEAVY" = "1" ]; then          pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu ".[heavy]"; fi
 # Every image carries the PP-OCRv6 text model for the fast OCR: RapidOCR's own model is for Chinese and runs English
 # words together (bulk run, 22 Nov 2026). Its SHA-256 is checked: a changed file fails the build. A bank network that
@@ -40,4 +39,5 @@ USER 10001
 ENV DPS_DATABASE_URL=sqlite:////data/dps.db DPS_STORAGE_DIR=/data/storage DPS_STAGING_DIR=/data/staging \
     DPS_DERIVED_DIR=/data/derived
 EXPOSE 9400
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn --factory dps.main:create_app --host 0.0.0.0 --port 9400"]
+# The schema is the CTS app's Flyway script V15__dps_schema.sql (one database, one history).
+CMD ["uvicorn", "--factory", "dps.main:create_app", "--host", "0.0.0.0", "--port", "9400"]

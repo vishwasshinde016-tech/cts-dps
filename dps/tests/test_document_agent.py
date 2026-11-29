@@ -3,33 +3,26 @@ every call through the model gateway. CI never calls a model: the gateway's prov
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 
-import httpx
 import pytest
 from sqlalchemy import select
 from test_phase2_ingest import text_pdf
 from test_phase3_analyze import model_of
-from test_phase4_skills import AMENDMENT, SANCTION, Tools, fake_job
-from test_spring_tools import make as make_spring_tools
+from test_phase4_skills import AMENDMENT, SANCTION, fake_job
 
 from dps.agent import document_agent, usage, vision
 from dps.agent.document_agent import (
-    CovenantLibraryTool,
     FindDefinitionTool,
     GatewayLLM,
-    LookupIdentifierTool,
     PageTextTool,
     SearchTextTool,
     ToolContext,
-    ValidateFormulaTool,
     build_tools,
 )
 from dps.agent.gateway import Gateway, LlmDisabled, Route, Routes, from_settings
 from dps.agent.guard import _masked
-from dps.integrations.spring_tools import FormulaCheck, LookupMatch
 from dps.models import ToolCall
 from dps.settings import Settings, endpoint_problem
 from dps.skills import load
@@ -82,46 +75,17 @@ def gateway(script: Script, routes=("small", "strong", "vision")) -> Gateway:
 
 
 def test_document_agent_tool_call_records_only_fingerprints(app, settings):
-    spring, requests = make_spring_tools(lambda request: httpx.Response(
-        200, json={"items": [{"id": "agent", "valid": True}]}, headers={"X-Spring-Version": "test-build"}))
-    script = Script({}, {("strong", "sanction"): ("validate_formula", {"expression": "DSCR >= 1.2"})})
+    script = Script({}, {("strong", "sanction"): ("page_text", {"page": 1})})
     usage.begin()
     pack = load("sanction")
     pages = [{"no": 1, "text": SANCTION}]
-    document_agent.read(pack, gateway(script), pages, "Read this document", spring=spring)
+    document_agent.read(pack, gateway(script), pages, "Read this document")
     with app.state.db.session_factory() as db:
         usage.record(db, settings, "EXTRACT_SANCTION", "worker", job_id="tool-audit", attempt_no=2)
         row = db.scalars(select(ToolCall).where(ToolCall.job_id == "tool-audit")).one()
-        assert (row.tool, row.spring_version, row.attempt_no) == ("validate_formula", "test-build", 2)
-        assert len(row.request_sha256) == 64
-        assert row.response_sha256 == hashlib.sha256(b"valid").hexdigest()
+        assert (row.tool, row.attempt_no) == ("page_text", 2)
+        assert len(row.request_sha256) == 64 and len(row.response_sha256) == 64
         assert row.error_type is None
-    assert len(requests) == 1
-
-
-class Spring:
-    def __init__(self, down=False):
-        self.down, self.calls = down, []
-
-    def covenant_library(self):
-        self.calls.append("library")
-        if self.down:
-            return [], False
-        return [{"id": "CM-1", "name": "DSCR", "aliases": ["Debt Service Coverage Ratio"],
-                 "expression": "DSCR >= 1.2"}], True
-
-    def validate_formulas(self, items, correlation_id=None):
-        self.calls.append("validate")
-        return {i: FormulaCheck(i, not self.down, None if self.down else ("bad" not in e),
-                                () if "bad" not in e else ({"code": "PARSE", "message": "unknown token"},))
-                for i, e in items}
-
-    def lookup_identifiers(self, items, context=None, correlation_id=None):
-        self.calls.append("lookup")
-        if any(k not in ("PAN", "CIN") for _, k, _ in items):
-            raise ValueError("kind")
-        return {i: LookupMatch(i, not self.down, "EXACT", ({"entityType": "BORROWER", "entityId": "B-1"},))
-                for i, _, _ in items}
 
 
 # ---------------------------------------------------------------- the agent and its tools
@@ -138,11 +102,11 @@ def test_agent_reads_with_its_tools_and_answers_grounded():
 
 
 def test_agent_is_fresh_per_job_with_only_the_skill_tools():
-    ctx = ToolContext([], None)
+    ctx = ToolContext([])
     a = document_agent.make_agent(gateway(Script({})), "strong", "certificate", load("certificate").tools, ctx)
     b = document_agent.make_agent(gateway(Script({})), "strong", "certificate", load("certificate").tools, ctx)
     assert a is not b and a.allow_delegation is False and "certificate skill" in a.role
-    assert sorted(t.name for t in a.tools) == ["lookup_identifier", "page_text", "search_text"]
+    assert sorted(t.name for t in a.tools) == ["page_text", "search_text"]  # no tool reaches CTS
     assert build_tools(["page_text", "rm_rf", "shell"], ctx)[0].name == "page_text"  # unknown names ignored
     assert len(build_tools(["page_text", "rm_rf", "shell"], ctx)) == 1
 
@@ -150,34 +114,15 @@ def test_agent_is_fresh_per_job_with_only_the_skill_tools():
 def test_page_tools_see_the_document_and_respect_the_limit():
     pages = [{"no": 2, "text": 'Definitions\n"EBITDA" means earnings before interest.\n\nOther text'},
              {"no": 5, "text": "The Borrower shall maintain DSCR of 1.2"}]
-    ctx = ToolContext(pages, None, limit=4)
+    ctx = ToolContext(pages, limit=4)
     assert "not in the document" in PageTextTool(ctx)._run(1) and "2 to 5" in PageTextTool(ctx)._run(9)
     assert SearchTextTool(ctx)._run("dscr").startswith("page 5:")
     assert FindDefinitionTool(ctx)._run("EBITDA").startswith('page 2: "EBITDA" means')
     assert "Tool limit of 4" in FindDefinitionTool(ctx)._run("EBITDA")  # fifth call
-    fresh = ToolContext([{"no": 1, "text": ""}], None)
+    fresh = ToolContext([{"no": 1, "text": ""}])
     assert "no readable text" in PageTextTool(fresh)._run(1)
     assert "No line contains" in SearchTextTool(fresh)._run("missing")
     assert "No definition" in FindDefinitionTool(fresh)._run("ICR")
-
-
-def test_spring_tools_are_java_rules_and_degrade_when_spring_is_down():
-    spring = Spring()
-    ctx = ToolContext([], spring, "job-1", {"cpIds": ["CP1"]}, limit=10)
-    assert json.loads(CovenantLibraryTool(ctx)._run("Debt Service Coverage Ratio"))["id"] == "CM-1"
-    assert "No library covenant" in CovenantLibraryTool(ctx)._run("ICR")
-    assert ValidateFormulaTool(ctx)._run("DSCR >= 1.2") == "valid"
-    assert ValidateFormulaTool(ctx)._run("bad >=").startswith("invalid: unknown token")
-    assert LookupIdentifierTool(ctx)._run("pan", "AAPFU0939F").startswith("EXACT")
-    assert "Not a supported" in LookupIdentifierTool(ctx)._run("PASSPORT", "X123")
-    down = ToolContext([], Spring(down=True), limit=10)
-    assert "not reachable" in CovenantLibraryTool(down)._run("DSCR")
-    assert "not reachable" in ValidateFormulaTool(down)._run("DSCR >= 1")
-    assert "not reachable" in LookupIdentifierTool(down)._run("PAN", "AAPFU0939F")
-    none = ToolContext([], None, limit=10)
-    assert "not available" in CovenantLibraryTool(none)._run("DSCR")
-    assert "not available" in ValidateFormulaTool(none)._run("DSCR >= 1")
-    assert "not available" in LookupIdentifierTool(none)._run("PAN", "AAPFU0939F")
 
 
 def test_gateway_llm_applies_stop_words_and_reports_capabilities():
@@ -227,7 +172,7 @@ def test_agent_runtime_problem_falls_back_to_one_plain_call(monkeypatch):
 
 def test_completion_for_the_agreement_and_statement_readers():
     script = Script({("strong", "covenants"): '{"covenants": []}'})
-    complete = document_agent.completion(gateway(script), "strong", "covenants", ("covenant_library",), Spring())
+    complete = document_agent.completion(gateway(script), "strong", "covenants", ("search_text",))
     assert complete([{"role": "system", "content": "ignored"}, {"role": "user", "content": "List covenants"}]) \
         == '{"covenants": []}'
     assert script.calls == [("strong", "covenants")]
@@ -241,7 +186,7 @@ def test_sanction_job_rules_and_agent_agree_and_schedule_skill_runs():
                                                  "value": AMOUNT}]},
              ("strong", "schedule_terms"): {"items": []}}
     script = Script(final, tool={("strong", "sanction"): ("search_text", {"query": "sanctioned limit"})})
-    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of(SANCTION), gateway(script), Tools())
+    result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model_of(SANCTION), gateway(script))
     by = {f["name"]: f for f in result["fields"]}
     assert by["SANCTIONED_AMOUNT"]["method"] == "RULES+AI_CONFIRMED"
     assert by["SANCTIONED_AMOUNT"]["signals"]["agree"] == 1.0
@@ -291,7 +236,7 @@ def test_scanned_pages_are_read_from_images_and_always_reviewed():
     script = Script({("vision", "plain"): seen})
     token = vision.page_images.set(lambda no: b"\x89PNG fake" if no == 1 else None)
     try:
-        result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model, gateway(script), None)
+        result = skills.run(load("sanction"), fake_job("EXTRACT_SANCTION"), model, gateway(script))
     finally:
         vision.page_images.reset(token)
     f = next(x for x in result["fields"] if x["method"] == "AI_VISION")

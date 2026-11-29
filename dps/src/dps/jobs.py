@@ -1,7 +1,7 @@
 """Job queue on the ``dps_job`` table (03-flows-design.md §4; CTS DPS design, Phase 1 tab).
 
 Claiming is a conditional UPDATE (compare-and-set on status + attempts), so it is safe with many workers on
-SQL Server and on SQLite alike. A RUNNING job whose lease expired (worker died) is claimable again, until it
+MySQL and on SQLite (the tests) alike. A RUNNING job whose lease expired (worker died) is claimable again, until it
 has killed its worker ``poison_crashes`` times: then it is DEAD, so one bad file cannot block the queue.
 
 Phase 1 adds: priorities (1 INTERACTIVE ... 5 REPROCESS) with aging, per-tenant and per-batch running limits,
@@ -21,7 +21,7 @@ from sqlalchemy import false, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from dps import feed
-from dps.models import Batch, Job, JobAttempt, TenantLimit, utcnow
+from dps.models import Batch, Job, JobAttempt, TenantLimit, control_key, utcnow
 
 QUEUED, RUNNING, NEEDS_REVIEW, DONE, FAILED = "QUEUED", "RUNNING", "NEEDS_REVIEW", "DONE", "FAILED"
 RETRY_WAIT, DEAD, CANCELLED = "RETRY_WAIT", "DEAD", "CANCELLED"
@@ -29,7 +29,6 @@ WAITING = (QUEUED, RETRY_WAIT)
 FINAL = (DONE, FAILED, DEAD, CANCELLED)
 
 PRIORITY = {"INTERACTIVE": 1, "AMENDMENT": 2, "ASSESSMENT": 3, "BULK": 4, "REPROCESS": 5}
-PRIORITY_NAME = {v: k for k, v in PRIORITY.items()}
 CANDIDATES = 20
 
 
@@ -345,7 +344,7 @@ def age(db: Session, minutes: int) -> int:
 
 
 def tenant_limits(db: Session, tenant_id: str, defaults: TenantLimit) -> TenantLimit:
-    return db.get(TenantLimit, tenant_id) or defaults
+    return db.get(TenantLimit, control_key(TenantLimit, tenant_id)) or defaults
 
 
 def waiting_count(db: Session, tenant_id: str) -> int:
@@ -391,7 +390,7 @@ def _sync_batch(db: Session, job: Job) -> None:
     db.flush()
     open_items = db.scalar(select(func.count()).select_from(Job)
                            .where(Job.batch_id == job.batch_id, Job.status.not_in(FINAL + (NEEDS_REVIEW,))))
-    batch = db.get(Batch, job.batch_id)
+    batch = db.get(Batch, control_key(Batch, job.batch_id))
     if batch is None or open_items or batch.status == "COMPLETED":
         return
     batch.status, batch.finished_at = "COMPLETED", utcnow()

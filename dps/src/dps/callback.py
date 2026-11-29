@@ -4,7 +4,7 @@ The events are the feed's own (dps.extraction.completed / needs_review, dps.job.
 one-API job the push adds, without storing it in the feed:
 - payload.clientReference: CTS's id for the upload (an earlier replay's own reference wins when the event has one);
 - payload.result: the finished output in CTS terms (dps.app-result/1.0, dps.app_view), on completed and needs_review
-  events only, and only when it fits under DPS_EVENTS_PUSH_MAX_RESULT_KB (else CTS reads payload.resultUrl).
+  events, always in full: the callback is CTS's only way to get it (architect's flow, 29 Nov 2026).
 The body is signed: X-DPS-Signature: sha256=<HMAC-SHA256 of the exact body bytes with DPS_EVENTS_PUSH_SECRET>.
 """
 
@@ -13,10 +13,13 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 
 from sqlalchemy.orm import Session
 
 from dps.models import Job
+
+log = logging.getLogger(__name__)
 
 RESULT_EVENTS = ("dps.extraction.completed", "dps.extraction.needs_review")
 SIGNATURE_HEADER = "X-DPS-Signature"
@@ -27,7 +30,7 @@ def is_one_api(job: Job) -> bool:
     return bool(job.client_file_reference) and job.batch_id is None
 
 
-def enrich(db: Session, events: list[dict], pipeline_version: str, max_result_kb: int) -> list[dict]:
+def enrich(db: Session, events: list[dict], pipeline_version: str) -> list[dict]:
     """Copies of ``events`` with clientReference and the app result added for one-API jobs."""
     from dps import results
     from dps.api.jobs import JOB_TYPES
@@ -43,9 +46,13 @@ def enrich(db: Session, events: list[dict], pipeline_version: str, max_result_kb
         payload.setdefault("clientReference", job.client_file_reference)
         if event.get("type") in RESULT_EVENTS:
             expected = JOB_TYPES.get(job.job_type, {}).get("document_type")
-            view = app_view(results.build(db, job, pipeline_version), None if expected == "UNKNOWN" else expected)
-            if len(json.dumps(view, default=str)) <= max_result_kb * 1024:
-                payload["result"] = view
+            try:
+                payload["result"] = app_view(results.build(db, job, pipeline_version),
+                                             None if expected == "UNKNOWN" else expected)
+            except Exception:  # noqa: BLE001 - one result that cannot be built must not hold back every later
+                # callback (the push cursor would never move). CTS reads the result from DPS's tables anyway.
+                log.exception("callback for job %s goes without its result: it could not be built", job.id)
+                payload["resultError"] = "RESULT_UNAVAILABLE"
         out.append({**event, "payload": payload})
     return out
 

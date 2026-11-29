@@ -28,7 +28,7 @@ from dps.api.access import tenant
 from dps.api.auth import ADMIN, SERVICE, SUPPORT, require_roles
 from dps.api.deps import DB, User, job_view
 from dps.errors import ApiError, not_found
-from dps.models import Document, DocumentCpLink, GoldenCandidate, Job, ReviewDecision, Run, utcnow
+from dps.models import Document, DocumentCpLink, GoldenCandidate, Job, ReviewDecision, Run, control_key, utcnow
 
 router = APIRouter()
 TYPE_TO_JOB = {"SANCTION_LETTER": "EXTRACT_SANCTION", "LOAN_AGREEMENT": "EXTRACT_AGREEMENT",
@@ -195,8 +195,7 @@ def _consistent_covenant(f: dict, change, reviewer: str) -> None:
                             "measure": m.group(1) if m else mapping.get("measure"), "unit": None}
         return
     if any(k in change for k in ("operator", "threshold", "unit", "metric", "schedule")):
-        measure = mapping.get("measure")
-        app_formula.build(f, {"metricKeys": [measure]} if measure else None)
+        app_formula.build(f, mapping.get("measure"))
         value["mapping"]["notes"].append(f"CORRECTED: by {reviewer}"[:200])
 
 
@@ -250,7 +249,7 @@ def _apply(result: dict, d: Decision, reviewer: str) -> tuple[dict | None, dict 
             raise ApiError(400, "VALIDATION_FAILED", f"field {d.fieldId} already exists.")
         new = {"id": d.fieldId, "group": d.group, "name": d.name, "value": d.value,
                "source": {"page": d.page, "quote": None, "bbox": None, "blockId": None, "cellRef": None},
-               "test": None, "libraryMatch": None, "method": "MANUAL", "confidence": 1.0,
+               "test": None, "method": "MANUAL", "confidence": 1.0,
                "signals": {"reviewer": reviewer}, "issues": [], "status": "CONFIRMED"}
         result["fields"].append(new)
         return None, new
@@ -616,7 +615,7 @@ def golden_candidates(db: DB, user: User, status: str = "PENDING") -> dict:
 def decide_candidate(candidate_id: str, decision: Literal["accept", "reject"], db: DB, user: User,
                      x_user: Annotated[str | None, Header(alias="X-User")] = None) -> dict:
     require_roles(user, ADMIN, SUPPORT)
-    c = db.get(GoldenCandidate, candidate_id)
+    c = db.get(GoldenCandidate, control_key(GoldenCandidate, candidate_id))
     if c is None:
         raise not_found("Candidate")
     if c.status != "PENDING":

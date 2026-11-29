@@ -51,7 +51,7 @@ src/dps/
 python -m venv .venv
 .venv/Scripts/pip install -e ".[dev]"   # includes the worker extras (CrewAI, RapidOCR)
 cp .env.example .env               # DEV_HEADER mode, SQLite
-.venv/Scripts/alembic upgrade head
+.venv/Scripts/python -c "from dps.db import Base, Database; import dps.models; from dps.settings import get_settings; Base.metadata.create_all(Database(get_settings().database_url).engine)"
 .venv/Scripts/uvicorn --factory dps.main:create_app --port 9400
 .venv/Scripts/python -m dps.worker   # second terminal: processes uploaded documents
 ```

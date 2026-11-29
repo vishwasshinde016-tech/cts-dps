@@ -114,10 +114,10 @@ def test_onboard_checks_the_cycle_too():
 
 def test_certificate_for_another_period_goes_to_review():
     ok = skills.run(load("certificate"), fake_job("EXTRACT_CERTIFICATE", {"asOfDate": "2026-03-31"}),
-                    model_of(CERTIFICATE), None, None)
+                    model_of(CERTIFICATE), None)
     assert not [w for w in ok["warnings"] if w["code"] == "PERIOD_MISMATCH"]
     wrong = skills.run(load("certificate"), fake_job("EXTRACT_CERTIFICATE", {"asOfDate": "2025-03-31"}),
-                       model_of(CERTIFICATE), None, None)
+                       model_of(CERTIFICATE), None)
     assert wrong["status"] == "NEEDS_REVIEW" and "PERIOD_MISMATCH" in wrong["document"]["reasons"]
 
 

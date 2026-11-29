@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from test_document_agent import Script, gateway
 from test_phase3_analyze import model_of
-from test_phase4_skills import Tools, fake_job
+from test_phase4_skills import fake_job
 
 from dps.skills import load
 from dps.skills import runner as skills
@@ -104,7 +104,7 @@ def test_agreement_job_reviewers_see_covenants_only_with_library_names():
          "value": {"metric": "HOTEL_STAR_CLASSIFICATION"}}]}
     script = Script({("strong", "covenants"): items,
                      ("strong", "schedule_terms"): {"items": []}})
-    result = skills.run(load("covenants"), fake_job("ONBOARD"), model_of(page), gateway(script), Tools())
+    result = skills.run(load("covenants"), fake_job("ONBOARD"), model_of(page), gateway(script))
     covenants = [f for f in result["fields"] if f["group"] not in ("SCHEDULE_TERM", "EVENT_OF_DEFAULT")]
     metrics = sorted(str(f["value"].get("metric")).upper() for f in covenants)
     assert "PREPAYMENT_NOTICE" not in metrics and not any("RESTRICTION_ON" in m for m in metrics)

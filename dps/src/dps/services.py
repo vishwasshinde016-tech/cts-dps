@@ -6,7 +6,7 @@ import json
 from collections import defaultdict
 from datetime import date
 
-from sqlalchemy import false, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from dps.models import (
@@ -23,17 +23,27 @@ def audit(db: Session, actor: str, action: str, target_type: str, target_id: str
                       detail_json=json.dumps(detail, default=str)))
 
 
+def retire_value(db: Session, row: StatementValue, actor: str, keep_in_audit: bool = True) -> None:
+    """cov_staging_value holds one value per source, entity, date and line: the value a newer one replaces is
+    deleted, and kept in the audit (``keep_in_audit``) unless it was this document's own earlier reading."""
+    if keep_in_audit:
+        audit(db, actor, "STATEMENT_VALUE_REPLACED", "statement_value", row.id, cpId=row.cp_id, key=row.key,
+              asOfDate=row.as_of_date, value=row.value, unit=row.unit, sourceType=row.source_type,
+              documentId=row.document_id, derived=row.derived, enteredBy=row.entered_by)
+    db.delete(row)
+    db.flush()
+
+
 def values_series(db: Session, entity: str, keys: list[str], to: date, frm: date | None) -> dict:
     """C2: Core's REST data-source contract.
 
     Point-in-time (``frm`` is None): latest value per key with as_of_date <= to.
-    Windowed: every value with frm <= as_of_date <= to. Superseded values are never served.
+    Windowed: every value with frm <= as_of_date <= to. Replaced values are never served (only in the audit).
     """
     base = select(StatementValue).where(
         StatementValue.cp_id == entity,
         StatementValue.key.in_(keys),
         StatementValue.as_of_date <= to,
-        StatementValue.superseded == false(),
         StatementValue.source_type != "COMPARATIVE",  # inputs to the 12-month figures, not a period's own figures
     )
     if frm is not None:
@@ -73,7 +83,7 @@ def previous_values(db: Session, cp_ids: list[str], before: date | None, keys: t
     out: dict[str, tuple[float, date]] = {}
     rows = db.scalars(select(StatementValue).where(
         StatementValue.cp_id.in_(cp_ids), StatementValue.key.in_(keys), StatementValue.as_of_date < before,
-        StatementValue.superseded == false(), StatementValue.source_type != "COMPARATIVE")
+        StatementValue.source_type != "COMPARATIVE")
         .order_by(StatementValue.as_of_date.desc()))
     for r in rows:
         out.setdefault(r.key, (r.value, r.as_of_date))
@@ -87,14 +97,9 @@ def statement_money(db: Session, cp: str, as_of: date | None) -> str:
     from dps.settings import get_settings
 
     row = db.scalar(select(StatementValue.unit).where(
-        StatementValue.cp_id == cp, StatementValue.as_of_date == as_of, StatementValue.superseded == false(),
+        StatementValue.cp_id == cp, StatementValue.as_of_date == as_of,
         StatementValue.source_type != "COMPARATIVE", StatementValue.unit.like("%\\_%", escape="\\")).limit(1))
     return row if currency_of(row) else money_unit(get_settings().default_currency)
-
-
-_UNIT_TEXT = {"PERCENT": "%", "%": "%", "INR_CR": " INR crore", "USD": " USD", "LKR": " LKR", "EUR": " EUR",
-              "GBP": " GBP", "SGD": " SGD", "AED": " AED"}
-_OPERATOR_TEXT = {">=": "at least", ">": "more than", "<=": "at most", "<": "less than"}
 
 
 def _rederive(db: Session, doc: Document, cp: str, user: str) -> None:
@@ -108,7 +113,7 @@ def _rederive(db: Session, doc: Document, cp: str, user: str) -> None:
     from dps.extraction.statement import LineValue, StatementResult, derive
 
     current = {v.key: v for v in db.scalars(select(StatementValue).where(
-        StatementValue.cp_id == cp, StatementValue.as_of_date == doc.as_of_date, StatementValue.superseded == false(),
+        StatementValue.cp_id == cp, StatementValue.as_of_date == doc.as_of_date,
         StatementValue.source_type != "COMPARATIVE"))}
     unit = statement_money(db, cp, doc.as_of_date)
     result = StatementResult([LineValue(k, v.value, unit) for k, v in current.items() if not v.derived], money=unit)
@@ -118,7 +123,7 @@ def _rederive(db: Session, doc: Document, cp: str, user: str) -> None:
         if old is not None and (not old.derived or abs(old.value - d.value) < 1e-9):
             continue
         if old is not None:
-            old.superseded = True
+            retire_value(db, old, user)
         db.add(StatementValue(cp_id=cp, key=d.key, value=d.value, unit=unit, currency=currency_of(unit),
                               as_of_date=doc.as_of_date, derived=True, source_type="DOCUMENT", document_id=doc.id,
                               note=f"Recomputed after a correction: {d.label}", entered_by=user))
@@ -178,17 +183,14 @@ def store_comparatives(db: Session, doc: Document, cp: str, prior: list, annual:
         targets.append((annual, _month_end(y, m), 12, "the last full year"))
     for values, as_of, period, what in targets:
         existing = {r.key: r for r in db.scalars(select(StatementValue).where(
-            StatementValue.cp_id == cp, StatementValue.as_of_date == as_of, StatementValue.superseded == false(),
+            StatementValue.cp_id == cp, StatementValue.as_of_date == as_of,
             StatementValue.key.in_([v.key for v in values])))}
         for v in values:
             old = existing.get(v.key)
             if old is not None and old.source_type != "COMPARATIVE":
                 continue
             if old is not None:
-                if old.document_id == doc.id:
-                    db.delete(old)
-                else:
-                    old.superseded = True
+                retire_value(db, old, "dps", keep_in_audit=old.document_id != doc.id)
             db.add(StatementValue(cp_id=cp, key=v.key, value=v.value, unit=v.unit,
                                   currency=currency_of(v.unit) or "INR", as_of_date=as_of,
                                   period_months=period, derived=v.derived, source_type="COMPARATIVE",
@@ -206,7 +208,7 @@ def build_twelve_months(db: Session, doc: Document, cp: str, fy_end_month: int) 
         return []
     keys = list(TTM_KEYS)
     rows = list(db.scalars(select(StatementValue).where(
-        StatementValue.cp_id == cp, StatementValue.key.in_(keys), StatementValue.superseded == false(),
+        StatementValue.cp_id == cp, StatementValue.key.in_(keys),
         StatementValue.as_of_date <= as_of, StatementValue.as_of_date > _months_back(as_of, 13))))
     year_ago = _months_back(as_of, 12)
     made: list[StatementValue] = []
@@ -243,12 +245,8 @@ def build_twelve_months(db: Session, doc: Document, cp: str, fy_end_month: int) 
 
 def _put_derived(db: Session, doc: Document, cp: str, key: str, value: float, note: str) -> StatementValue:
     for old in db.scalars(select(StatementValue).where(
-            StatementValue.cp_id == cp, StatementValue.key == key, StatementValue.as_of_date == doc.as_of_date,
-            StatementValue.superseded == false())):
-        if old.document_id == doc.id and old.derived:
-            db.delete(old)
-        else:
-            old.superseded = True
+            StatementValue.cp_id == cp, StatementValue.key == key, StatementValue.as_of_date == doc.as_of_date)):
+        retire_value(db, old, "dps", keep_in_audit=not (old.document_id == doc.id and old.derived))
     unit = statement_money(db, cp, doc.as_of_date)
     row = StatementValue(cp_id=cp, key=key, value=round(value, 6), unit=unit, currency=currency_of(unit),
                          as_of_date=doc.as_of_date, period_months=12, derived=True, source_type="DOCUMENT",

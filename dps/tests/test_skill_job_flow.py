@@ -5,14 +5,13 @@ from __future__ import annotations
 
 import pytest
 from test_phase2_ingest import text_pdf
-from test_phase4_skills import SANCTION, SERVICE, Tools, submit
+from test_phase4_skills import SANCTION, SERVICE, submit
 
 from dps import worker as worker_module
 from dps.flows import skill_job
 from dps.flows.skill_job import SkillJobFlow, run_skill_job
 from dps.ingest.pipeline import Ingestor
 from dps.ingest.store import LocalStore
-from dps.integrations.spring_tools import SpringTools
 from dps.parse import sandbox
 from dps.worker import Worker
 
@@ -79,11 +78,10 @@ def test_sanction_job_end_to_end_through_the_flow(client, app, settings, tmp_pat
         return original(self, *a, **k)
 
     monkeypatch.setattr(SkillJobFlow, "kickoff", kickoff)
-    monkeypatch.setattr(SpringTools, "from_settings", classmethod(lambda cls, s: Tools()))
     store = LocalStore(settings.storage_dir, tmp_path / "staging", tmp_path / "derived")
     ingestor = Ingestor(store, "1", lambda req, hint: sandbox.parse_in_process(
         sandbox.ParseRequest(req.data, req.fmt, req.sha256, req.version_id, False)), ocr=False)
-    w = Worker(settings, app.state.db.session_factory, object(), {}, ingestor, {}, None,
+    w = Worker(settings, app.state.db.session_factory, object(), ingestor, {}, None,
                worker_module.build_pack_runner(settings, app.state.db))
     r = submit(client, app, "EXTRACT_SANCTION", text_pdf([SANCTION]), ".pdf", "application/pdf", "fv-1", "key-flow-1")
     assert r.status_code == 202, r.text

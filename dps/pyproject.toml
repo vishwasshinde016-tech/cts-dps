@@ -14,7 +14,6 @@ dependencies = [
   "pydantic==2.12.*",
   "pydantic-settings>=2.14.2,<3",
   "SQLAlchemy==2.1.*",
-  "alembic==1.20.*",
   "PyJWT[crypto]>=2.15,<3",
   "httpx==0.28.*",
   "pypdf==6.21.4",
@@ -52,9 +51,6 @@ dev = [
   "bandit==1.8.*",
   "xlwt==1.3.*",  # writes .xls files for the tests
 ]
-# Production SQL Server driver (needs the Microsoft ODBC driver on the host).
-# SQL Server for production: DPS_DATABASE_URL=mssql+pymssql://user:password@host:1433/dps
-mssql = ["pymssql==2.3.*"]
 mysql = ["PyMySQL[rsa]==1.1.*"]
 
 [tool.setuptools.packages.find]
@@ -72,7 +68,6 @@ addopts = "-q --cov=dps --cov-report=term-missing --cov-fail-under=90"
 [tool.ruff]
 line-length = 120
 target-version = "py311"
-extend-exclude = ["migrations"]  # Alembic-generated
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "S", "UP"]
@@ -80,3 +75,5 @@ ignore = ["S101"]  # asserts in tests
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106"]  # test tokens are not secrets
+# the schema generator builds SQL from the models' own names (no user input); the placeholder is not a password
+"migrations/**" = ["S105", "S608"]

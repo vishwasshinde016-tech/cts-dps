@@ -7,15 +7,14 @@ skills, tools and prompt instructions" and "1 agent with multiple skills and too
   reaches another;
 - **the skill**: the job's skill pack gives the role, the prompt instructions (``prompt.md``), the answer schema
   (``schema.json``) and the limits (``pack.yaml``);
-- **the tools**: only the tools the pack lists, as CrewAI ``BaseTool`` objects: the page tools read the pages this
-  job selected (never the whole file), the Spring tools call Java business rules (formula check, covenant library,
-  identifier lookups) in batches;
+- **the tools**: only the tools the pack lists, as CrewAI ``BaseTool`` objects; they read this job's document and
+  nothing else (DPS asks CTS nothing, architect's flow, 29 Nov 2026);
 - **the model**: every call goes through the DPS model gateway (``GatewayLLM``), so the gateway's retries, circuit
   breaker, rate limits, per-job token budget, masking and call log apply to agent calls too.
 
 The agent proposes; it never decides. Its answer must match the pack's schema and every quote must be on the page it
-names (grounding), or the answer is repaired once and then dropped. Rules, voting, Java checks and a person
-decide what is accepted.
+names (grounding), or the answer is repaired once and then dropped. Rules, voting and a person decide what is
+accepted.
 """
 
 from __future__ import annotations
@@ -36,17 +35,16 @@ from pydantic import BaseModel, Field, PrivateAttr
 
 from dps.agent import usage
 from dps.agent.gateway import Gateway, ModelOutputInvalid, parse_json
-from dps.integrations.spring_tools import response_version
 
 log = logging.getLogger(__name__)
 
 ROLE = "Document Agent"
 GOAL = ("Read one bank lending document page by page and propose the values the {skill} skill asks for, each with "
         "the page and the exact quote it comes from.")
-BACKSTORY = ("You work inside a covenant tracking system. You propose values; rules, a second model, Java business "
-             "rules and a person decide. {guard} Never guess a number; use null when the document does not say.")
-FINAL = ("Use the tools when you need a page, a definition, the covenant library or a formula check. When you are "
-         "done, give the Final Answer as the JSON object only, matching the schema above.")
+BACKSTORY = ("You work inside a covenant tracking system. You propose values; rules, a second model and a person "
+             "decide. {guard} Never guess a number; use null when the document does not say.")
+FINAL = ("Use the tools when you need a page, a search or a definition. When you are done, give the Final Answer as "
+         "the JSON object only, matching the schema above.")
 PAGE_LIMIT = 12_000
 DEFINITION_LIMIT = 6_000
 NEXT_DEFINITION = re.compile(r"[\"“'][^\"”'\n]{2,80}[\"”']\s+(?:means|shall\s+mean|has\s+the\s+meaning)", re.I)
@@ -97,9 +95,6 @@ class ToolContext:
     """What one job's tools may see and call. ``limit`` caps the tool calls of one read (pack ``max_tool_calls``)."""
 
     pages: list[dict]
-    spring: object | None = None
-    correlation_id: str | None = None
-    lookup_context: dict | None = None
     limit: int = 8
     used: int = 0
     calls: list[str] = field(default_factory=list)
@@ -128,19 +123,6 @@ class TermArgs(BaseModel):
     term: str = Field(..., min_length=2, max_length=120, description="The defined term, for example EBITDA")
 
 
-class NameArgs(BaseModel):
-    name: str = Field(..., min_length=2, max_length=200, description="Covenant or metric name")
-
-
-class ExpressionArgs(BaseModel):
-    expression: str = Field(..., min_length=3, max_length=500, description="Covenant formula, e.g. DSCR >= 1.2")
-
-
-class IdentifierArgs(BaseModel):
-    kind: str = Field(..., description="PAN, CIN, GSTIN, LEI, LOAN_ACCOUNT or FACILITY_ID")
-    value: str = Field(..., min_length=2, max_length=64)
-
-
 class _DpsTool(BaseTool):
     _ctx: ToolContext = PrivateAttr()
 
@@ -154,7 +136,6 @@ def _recorded_tool(run):
     def traced(self, *args, **kwargs):
         encoded = json.dumps([args, kwargs], sort_keys=True, default=str).encode("utf-8")
         request_sha = hashlib.sha256(encoded).hexdigest()
-        token = response_version.set(None)
         response_sha, error_type = None, None
         try:
             reply = run(self, *args, **kwargs)
@@ -164,10 +145,8 @@ def _recorded_tool(run):
             error_type = type(ex).__name__[:96]
             raise
         finally:
-            version = response_version.get()
-            response_version.reset(token)
             self._ctx.record_tool(tool=self.name, request_sha256=request_sha, response_sha256=response_sha,
-                                  error_type=error_type, spring_version=version)
+                                  error_type=error_type)
 
     return traced
 
@@ -239,77 +218,8 @@ class FindDefinitionTool(_DpsTool):
         return f"No definition of {term!r} in the document."
 
 
-class CovenantLibraryTool(_DpsTool):
-    name: str = "covenant_library"
-    description: str = "Find a covenant in the bank's covenant library (Java, in the Spring app) by name or metric."
-    args_schema: type[BaseModel] = NameArgs
-
-    @_recorded_tool
-    def _run(self, name: str) -> str:
-        stop = self._ctx.spend(self.name)
-        if stop:
-            return stop
-        if self._ctx.spring is None:
-            return "The covenant library is not available."
-        items, fresh = self._ctx.spring.covenant_library()
-        if not items:
-            return "The covenant library is not reachable now." if not fresh else "The library is empty."
-        key = re.sub(r"[^a-z0-9]", "", name.lower())
-        for item in items:
-            keys = [item.get("name", ""), *item.get("aliases", []), *item.get("metricKeys", [])]
-            if any(key and key == re.sub(r"[^a-z0-9]", "", k.lower()) for k in keys if k):
-                return json.dumps({"id": item.get("id"), "name": item.get("name"),
-                                   "expression": item.get("expression")})
-        return f"No library covenant matches {name!r}."
-
-
-class ValidateFormulaTool(_DpsTool):
-    name: str = "validate_formula"
-    description: str = "Check a covenant formula with the Spring app's formula engine (Java)."
-    args_schema: type[BaseModel] = ExpressionArgs
-
-    @_recorded_tool
-    def _run(self, expression: str) -> str:
-        stop = self._ctx.spend(self.name)
-        if stop:
-            return stop
-        if self._ctx.spring is None:
-            return "Formula checks are not available."
-        check = self._ctx.spring.validate_formulas([("agent", expression)], self._ctx.correlation_id).get("agent")
-        if check is None or not check.available:
-            return "The formula engine is not reachable now."
-        if check.valid:
-            return "valid"
-        return "invalid: " + "; ".join(str(e.get("message") or e.get("code")) for e in check.errors)[:300]
-
-
-class LookupIdentifierTool(_DpsTool):
-    name: str = "lookup_identifier"
-    description: str = "Check a borrower or facility identifier against the bank's master data (Spring app)."
-    args_schema: type[BaseModel] = IdentifierArgs
-
-    @_recorded_tool
-    def _run(self, kind: str, value: str) -> str:
-        stop = self._ctx.spend(self.name)
-        if stop:
-            return stop
-        if self._ctx.spring is None:
-            return "Identifier lookups are not available."
-        try:
-            hit = self._ctx.spring.lookup_identifiers([("agent", kind.upper(), value)],
-                                                     context=self._ctx.lookup_context or {},
-                                                     correlation_id=self._ctx.correlation_id).get("agent")
-        except ValueError as ex:
-            return f"Not a supported identifier: {ex}"
-        if hit is None or not hit.available:
-            return "Master data is not reachable now."
-        return f"{hit.status}: " + json.dumps(hit.candidates[:3], default=str)
-
-
 TOOLS: dict[str, type[_DpsTool]] = {
     "page_text": PageTextTool, "search_text": SearchTextTool, "find_definition": FindDefinitionTool,
-    "covenant_library": CovenantLibraryTool, "validate_formula": ValidateFormulaTool,
-    "lookup_identifier": LookupIdentifierTool,
 }
 
 
@@ -334,8 +244,7 @@ def _raw(output) -> str:
     return str(getattr(output, "raw", output) or "")
 
 
-def read(pack, gateway, pages: list[dict], task: str, route: str | None = None, spring=None,
-         correlation_id: str | None = None, lookup_context: dict | None = None,
+def read(pack, gateway, pages: list[dict], task: str, route: str | None = None,
          check: Callable[[object], str | None] | None = None,
          all_pages: list[dict] | None = None) -> tuple[dict, ToolContext]:
     """Runs the job's agent on ``task`` (the pack prompt, schema and pages). Returns the parsed answer and the tool
@@ -344,7 +253,7 @@ def read(pack, gateway, pages: list[dict], task: str, route: str | None = None, 
     route = route or pack.routes.get("extract", "strong")
     limits = pack.limits or {}
     # The prompt holds ``pages``; the tools reach every page of the document (``all_pages``).
-    ctx = ToolContext(all_pages or pages, spring, correlation_id, lookup_context, int(limits.get("max_tool_calls", 6)))
+    ctx = ToolContext(all_pages or pages, int(limits.get("max_tool_calls", 6)))
     agent = make_agent(gateway, route, pack.name, pack.tools, ctx, int(limits.get("max_model_turns", 3)),
                        int(limits.get("max_seconds", 180)))
     prompt = f"{task}\n\n{FINAL}"
@@ -362,14 +271,13 @@ def read(pack, gateway, pages: list[dict], task: str, route: str | None = None, 
     raise ModelOutputInvalid(error, Gateway.valid_data(answer, pack.schema))
 
 
-def completion(gateway, route: str, skill: str, tool_names=(), spring=None,
-               correlation_id: str | None = None) -> Callable[[list[dict]], str]:
+def completion(gateway, route: str, skill: str, tool_names=()) -> Callable[[list[dict]], str]:
     """A plain ``Completion`` (messages -> text) answered by a fresh Document Agent on each call, for the agreement and
     statement readers that build their own prompt."""
 
     def call(messages: list[dict]) -> str:
         text = "\n\n".join(str(m.get("content") or "") for m in messages if m.get("role") != "system")
-        ctx = ToolContext([], spring, correlation_id, None, 4)
+        ctx = ToolContext([], 4)
         agent = make_agent(gateway, route, skill, tool_names, ctx)
         return _raw(agent.kickoff(f"{text}\n\nGive the Final Answer exactly in the format asked above."))
 

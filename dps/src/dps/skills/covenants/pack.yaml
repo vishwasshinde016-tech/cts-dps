@@ -1,11 +1,11 @@
 name: covenants
-version: 3.1.0
+version: 3.1.1
 # EXTRACT_AGREEMENT and ONBOARD (a loan agreement, a guarantee, an amended and restated agreement) run this pack in
 # the skills pipeline (full review WP7: one pipeline). Its rules are the agreement extractor, also used by the
 # sanction and amendment packs.
 job_types: [EXTRACT_AGREEMENT]
 routes: {extract: strong, images: vision}
-tools: [page_text, search_text, find_definition, covenant_library, validate_formula]
+tools: [page_text, search_text, find_definition]
 # Long agreements: up to 4 reads of 25 pages each (one prompt cannot hold every covenant page).
 # Phase 2 (18 Nov 2026): four focused parts, each with its own slice of the covenant taxonomy (parts.py).
 # Long agreements: as many reads of 25 pages as it takes to send every duty page, up to 12 (full review G31: the

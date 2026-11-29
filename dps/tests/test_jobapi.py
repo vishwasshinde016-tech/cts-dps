@@ -15,7 +15,7 @@ from referencing import Registry, Resource
 
 from dps import jobs
 from dps.api.jobs import SCHEMA_NAMES
-from dps.models import Batch, Document, EventFeed, Job, JobAttempt, utcnow
+from dps.models import Batch, Document, EventFeed, Job, JobAttempt, control_key, utcnow
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "contracts"
@@ -291,7 +291,7 @@ def test_batch_completes_with_its_event_and_reruns_only_dead_items(client, app):
         first, second = s.query(Job).filter(Job.batch_id == batch_id).order_by(Job.client_file_reference).all()
         jobs.finish(s, first, jobs.DONE)
         jobs.finish(s, second, jobs.DEAD, "storage down", "STORAGE_UNAVAILABLE")
-        assert s.get(Batch, batch_id).status == "COMPLETED"
+        assert s.get(Batch, control_key(Batch, batch_id)).status == "COMPLETED"
         completed = [e for e in s.query(EventFeed) if e.type == "dps.batch.completed"]
         assert json.loads(completed[0].payload_json)["counts"] == {"SUCCEEDED": 1, "FAILED_RETRYABLE": 1}
     view = client.post(f"/dps/v1/batches/{batch_id}/rerun", headers=SERVICE).json()

@@ -37,8 +37,6 @@ class Settings(BaseSettings):
     events_push_path: str = ""
     # One API: the pushed body is signed with this secret (X-DPS-Signature, dps.callback); empty sends no signature.
     events_push_secret: str = ""
-    # One API: a result larger than this travels as payload.resultUrl only (the event stays small).
-    events_push_max_result_kb: int = Field(default=512, ge=16, le=8192)
     scorer_dir: str | None = None
     events_push_batch: int = 50
     ingest_enabled: bool = True
@@ -83,12 +81,11 @@ class Settings(BaseSettings):
     # months) are not reported; Spring's formula engine works them out from the printed figures. On: the old way.
     report_derived_values: bool = False
 
-    # The Spring app (CTS), used for CP ownership checks and the Spring tools (spring-tools.yaml). The DPS_CORE_*
-    # names are kept so existing deployments need no config change.
+    # The Spring app (CTS): DPS's only call to it is the result callback (events_push_path). The DPS_CORE_* names
+    # are kept so existing deployments need no config change.
     core_base_url: str = "http://localhost:9310"
     core_timeout_seconds: float = 5.0
-    core_health_path: str = ""
-    # DPS → Spring calls. Production: client credentials (token refreshed automatically,
+    # The callback's auth. Production: client credentials (token refreshed automatically,
     # wins over core_service_token). A fixed core_service_token expires; empty both: SERVICE dev headers.
     core_token_url: str = ""
     core_client_id: str = ""
@@ -105,6 +102,9 @@ class Settings(BaseSettings):
     # A running job's lease, renewed every third of it while the worker is alive: a worker that dies
     # gives its job back within this time, and a long job is never taken over while it still runs.
     worker_lease_seconds: int = 120
+    # The heartbeat stops renewing a job's lease after this long: a job whose thread hangs (no error, no end) then
+    # loses its lease and is retried, or set aside DEAD after its last attempt, instead of "running" for ever.
+    worker_job_max_seconds: float = Field(default=3600.0, gt=0)
     worker_heartbeat_file: Path | None = None
     go_live_evaluation_file: str = ""
     diagnostics_retention_days: int = Field(default=0, ge=0)
@@ -199,9 +199,14 @@ class Settings(BaseSettings):
     ai_cache_days: int = Field(default=30, ge=1)
 
     @model_validator(mode="after")
-    def _signed_callbacks(self) -> Settings:
-        """One API: in production a callback to CTS is always signed (CTS authenticates DPS by the signature)."""
-        if self.env.lower() in ("prod", "production") and self.events_push_path and not self.events_push_secret:
+    def _production_rules(self) -> Settings:
+        """In production DPS runs on the CTS MySQL database (SQLite is for tests and local runs only), and a callback
+        to CTS is always signed (CTS authenticates DPS by the signature)."""
+        if self.env.lower() not in ("prod", "production"):
+            return self
+        if not self.database_url.startswith("mysql"):
+            raise ValueError("DPS_DATABASE_URL must be the CTS MySQL database (mysql+pymysql://...) in production")
+        if self.events_push_path and not self.events_push_secret:
             raise ValueError("DPS_EVENTS_PUSH_SECRET is required when DPS_EVENTS_PUSH_PATH is set in production")
         return self
 

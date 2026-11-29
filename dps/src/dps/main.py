@@ -9,13 +9,13 @@ from fastapi import FastAPI, Request
 
 from dps import __version__, errors
 from dps.advisory.advisor import Advisor
-from dps.api.access import CpAccessChecker, SpringCpAccessChecker
+from dps.api.access import CpAccessChecker, RoleCpAccessChecker
 from dps.api.auth import Authenticator
 from dps.api.evidence import router as evidence_router
 from dps.api.jobs import router as job_router
 from dps.api.one_api import router as documents_router
 from dps.api.review import router as review_router
-from dps.db import Base, Database, require_snapshot_isolation
+from dps.db import Base, Database
 from dps.ingest.file_store import FileStore
 from dps.ops import observability as obs
 from dps.settings import Settings, llm_allowed, runtime_settings
@@ -30,7 +30,6 @@ def create_app(settings: Settings | None = None, *, cp_checker: CpAccessChecker 
     app = FastAPI(title="Document Processing Service", version=__version__)
     app.state.settings = settings
     app.state.db = Database(settings.database_url)
-    require_snapshot_isolation(app.state.db.engine)
     app.state.store = FileStore(settings.storage_dir)
     app.state.store.sweep_incoming()  # one API: uploads a killed process left half-written
     app.state.authenticator = Authenticator(settings)
@@ -44,7 +43,7 @@ def create_app(settings: Settings | None = None, *, cp_checker: CpAccessChecker 
             return await call_next(request)
         finally:
             reset_tenant(token)
-    app.state.cp_checker = cp_checker or SpringCpAccessChecker(settings.core_base_url, settings.core_timeout_seconds)
+    app.state.cp_checker = cp_checker or RoleCpAccessChecker()
     # Phase 3a: every model call is masked, cached and kept within the monthly budget (ai_guard).
     # Phase 3: through the model gateway (routes, retries, breaker, budgets) like every other model call.
     completion = None
@@ -53,7 +52,7 @@ def create_app(settings: Settings | None = None, *, cp_checker: CpAccessChecker 
 
         completion = from_settings(settings, app.state.db.session_factory).completion("strong")
     app.state.advisor = advisor or Advisor(completion)
-    if create_schema:  # tests / local only; production uses Alembic migrations
+    if create_schema:  # tests / local only; the bank database is made by CTS's Flyway script V15__dps_schema.sql
         Base.metadata.create_all(app.state.db.engine)
 
     @app.middleware("http")

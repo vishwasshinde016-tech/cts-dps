@@ -3,7 +3,6 @@ review, re-sending a failed document, events, the Spring tools and the acting us
 
 from __future__ import annotations
 
-import httpx
 import pytest
 from conftest import h
 from test_phase2_ingest import text_pdf
@@ -45,6 +44,20 @@ def test_certificate_pointers_are_not_figures_and_no_dot_is_not_a_breach():
     assert by["ICR"]["figure"] == 2.4 and by["ICR"]["declaredCompliant"] is True
     status_column = rules([{"no": 1, "text": "Interest Coverage Ratio 2.00 2.40 No"}], {})
     assert status_column[0]["value"]["declaredCompliant"] is False  # a Yes/No column still reads
+
+
+def test_a_required_level_written_after_the_figure_is_not_the_figure():
+    # UI test, 29 Nov 2026: "1.45 times (required not less than 1.20 times)" was read as 1.20, so the rules and the
+    # AI disagreed and every covenant was listed twice.
+    from dps.skills.certificate.rules import rules
+
+    page = {"no": 1, "text": "Debt Service Coverage Ratio: 1.45 times (required not less than 1.20 times) - Complied\n"
+                             "Current Ratio: 1.10 times (required not less than 1.25 times) - Not complied\n"
+                             "Gearing ratio 2.5 : 1 against a maximum of 3 : 1 Complied"}
+    by = {f["value"]["covenant"]: f["value"] for f in rules([page], {})}
+    assert (by["DSCR"]["figure"], by["DSCR"]["declaredCompliant"]) == (1.45, True)
+    assert (by["CURRENT_RATIO"]["figure"], by["CURRENT_RATIO"]["declaredCompliant"]) == (1.1, False)
+    assert by["DEBT_TO_EQUITY"]["figure"] == 2.5
 
 
 # ---------- 16 another borrower's document blocks until accepted
@@ -182,50 +195,6 @@ def test_two_saves_of_one_revision_give_409_not_500(client, app, settings, tmp_p
     assert ex.value.status == 409
 
 
-# ---------- 21 Spring tools: a 4xx is a warning, never a dead job; 33 correlation id on every call
-
-class _Core:
-    def __init__(self, status):
-        self.status, self.headers = status, []
-
-    def _request(self, method, path, headers=None, **kw):
-        from dps.integrations.spring import CORRELATION
-
-        self.headers.append({**(headers or {}), "corr": CORRELATION.get()})
-        return httpx.Response(self.status, json={}, request=httpx.Request(method, "http://core" + path))
-
-
-def test_a_refusal_from_the_bank_app_is_a_warning_not_a_crash():
-    from dps.integrations.spring_tools import SpringTools
-
-    tools = SpringTools(_Core(401), retries=0)
-    library, fresh = tools.covenant_library()
-    assert library == [] and fresh is False
-    checks = tools.validate_formulas([("f1", "DSCR >= 1.25")])
-    assert checks["f1"].available is False
-    lookups = tools.lookup_identifiers([("i1", "PAN", "ABCDE1234F")])
-    assert lookups["i1"].available is False
-
-
-def test_every_spring_call_carries_the_jobs_correlation_id():
-    from dps.integrations.spring import CORRELATION, SpringClient
-
-    sent = []
-
-    def handler(request):
-        sent.append(request.headers.get("X-Correlation-Id"))
-        return httpx.Response(404)
-
-    client = SpringClient("http://core", 5, client=httpx.Client(base_url="http://core",
-                                                                transport=httpx.MockTransport(handler)))
-    token = CORRELATION.set("corr-123")
-    try:
-        client.cp_currency("CP-1")
-    finally:
-        CORRELATION.reset(token)
-    assert sent == ["corr-123"]
-
-
 def test_finish_payload_for_failed_always_has_quarantine(app):
     from dps.models import Document
 
@@ -240,3 +209,20 @@ def test_finish_payload_for_failed_always_has_quarantine(app):
         db.commit()
         jobs.finish(db, job, jobs.FAILED, "bad", "UNSUPPORTED_FORMAT", payload={"quarantine": False})
     assert '"quarantine": false' in _events(app, "dps.job.failed")[0].payload_json
+
+
+@pytest.mark.parametrize(("job_type", "doc_type", "pack", "flagged"), [
+    ("ONBOARD", "LOAN_AGREEMENT", "covenants", False),
+    ("ONBOARD", "SANCTION_LETTER", "sanction", False),
+    ("ONBOARD", "WAIVER_CONSENT", "waiver", True),  # UI test, 29 Nov 2026: a waiver uploaded for onboarding
+    ("ONBOARD", "AMENDMENT", "amendment_diff", True),
+    ("AUTO", "FINANCIAL_STATEMENT", "statement_lines", False),
+    ("AUTO", "OTHER_EVIDENCE", "stock_statement", False),
+    ("AUTO", "LOAN_AGREEMENT", "covenants", True),
+    ("EXTRACT_AGREEMENT", "LOAN_AGREEMENT", "covenants", False),
+    ("ONBOARD", "SECURITY_DOCUMENT", None, False),  # not read at all: TYPE_NOT_ONBOARDING says so
+])
+def test_a_document_of_another_kind_than_the_purpose_is_flagged(job_type, doc_type, pack, flagged):
+    from dps.skills.runner import _wrong_for_purpose
+
+    assert (_wrong_for_purpose(job_type, doc_type, pack) is not None) is flagged

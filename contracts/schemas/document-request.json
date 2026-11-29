@@ -120,6 +120,29 @@
         null
       ]
     },
+    "loanCurrency": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Z]{3}$",
+      "description": "Statements: the loan's currency (ISO 4217). DPS asks CTS nothing, so CTS sends it; absent: DPS_DEFAULT_CURRENCY."
+    },
+    "fxRates": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "maxProperties": 50,
+      "propertyNames": {
+        "pattern": "^[A-Z]{3}$"
+      },
+      "additionalProperties": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "description": "Statements: the rate from each other currency to the loan currency ({\"AUD\": 55.2}: 1 AUD is 55.2 of the loan currency). A statement in a currency with no rate waits for a person (CURRENCY_DIFFERS)."
+    },
     "amendsVersionId": {
       "type": [
         "string",

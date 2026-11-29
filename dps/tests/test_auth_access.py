@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import time
 
-import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from dps.api.access import AccessCheckUnavailable, SpringCpAccessChecker, require_cp
+from dps.api.access import RoleCpAccessChecker, require_cp
 from dps.api.auth import Authenticator, Principal
 from dps.errors import ApiError
 from dps.ingest.file_store import FileStore
@@ -81,7 +80,7 @@ def test_jwt_mode_needs_issuer_and_audience(issuer, audience):
 
 def test_dev_header_mode_refused_in_prod():
     with pytest.raises(RuntimeError, match="DPS_ENV=prod"):
-        Authenticator(Settings(auth_mode=AuthMode.DEV_HEADER, env="prod"))
+        Authenticator(Settings(auth_mode=AuthMode.DEV_HEADER, env="prod", database_url="mysql+pymysql://dps_app:x@db/cov_monitoring"))
     Authenticator(Settings(auth_mode=AuthMode.DEV_HEADER, env="dev"))
 
 
@@ -105,80 +104,20 @@ def test_string_roles_claim(jwt_client):
     assert r.status_code == 200
 
 
-# ---------- Core-delegated CP access ----------
+# ---------- CP access by role (DPS asks CTS nothing) ----------
 
-def checker_with(handler):
-    return SpringCpAccessChecker("http://core", 1.0, client=httpx.Client(
-        base_url="http://core", transport=httpx.MockTransport(handler)))
-
-
-def test_core_checker_forwards_token_and_reads_status():
-    seen = {}
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        seen["auth"] = req.headers.get("Authorization")
-        return httpx.Response(200 if req.url.path.endswith("/CP-1") else 404)
-
-    c = checker_with(handler)
-    p = Principal("rm-anil", frozenset({"RM"}), token="tok")
-    assert c.allowed(p, "CP-1", True) is True
-    assert seen["auth"] == "Bearer tok"
-    assert c.allowed(p, "CP-2", True) is False
-
-
-def test_core_checker_dev_headers_bypass_and_errors():
-    seen = {}
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        seen.update(user=req.headers.get("X-User"), roles=req.headers.get("X-Roles"))
-        return httpx.Response(200)
-
-    c = checker_with(handler)
-    assert c.allowed(Principal("rm-anil", frozenset({"RM"})), "CP-1", False)
-    assert seen == {"user": "rm-anil", "roles": "RM"}
+def test_cp_access_is_decided_by_role_without_asking_cts():
+    c = RoleCpAccessChecker()
+    assert c.allowed(Principal("cts", frozenset({"SERVICE"})), "CP-1", False)
     assert c.allowed(Principal("adm", frozenset({"ADMIN"})), "CP-X", False)
     assert c.allowed(Principal("op", frozenset({"SUPPORT"})), "CP-X", True)
     assert c.allowed(Principal("aud", frozenset({"AUDITOR"})), "CP-X", True)
-    assert not c.allowed(Principal("rm", frozenset({"RM"})), " ", True)
-
-    def boom(req):
-        raise httpx.ConnectError("down")
-
-    with pytest.raises(AccessCheckUnavailable):  # Core unreachable is not a "no" (review BUG-07)
-        checker_with(boom).allowed(Principal("rm", frozenset({"RM"})), "CP-1", True)
-
-
-def test_core_checker_caches_grants_not_refusals_and_treats_5xx_as_unavailable():
-    calls = []
-    answers = iter([200, 404, 404, 503])
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        calls.append(req.url.path)
-        return httpx.Response(next(answers))
-
-    c = checker_with(handler)
-    rm = Principal("rm-anil", frozenset({"RM"}))
-    assert c.allowed(rm, "CP-1", True) and c.allowed(rm, "CP-1", True)  # the second answer comes from the cache
-    assert not c.allowed(rm, "CP-2", True) and not c.allowed(rm, "CP-2", True)  # refusals are asked again
-    assert len(calls) == 3
-    with pytest.raises(AccessCheckUnavailable):
-        c.allowed(rm, "CP-3", True)
-    c.MAX_ENTRIES = 1
-    c._granted[("x",)] = 0.0  # an expired grant is pruned when the cache is full
-    answers2 = iter([200])
-    c._client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(next(answers2))),
-                             base_url="http://core")
-    assert c.allowed(rm, "CP-4", False)
-
-
-def test_require_cp_answers_503_when_core_cannot_answer():
-    class Down:
-        def allowed(self, principal, cp_id, read_only):
-            raise AccessCheckUnavailable
-
+    assert not c.allowed(Principal("aud", frozenset({"AUDITOR"})), "CP-X", False)  # read only
+    assert not c.allowed(Principal("rm", frozenset({"RM"})), "CP-1", True)  # CTS checks its own users
+    assert not c.allowed(Principal("cts", frozenset({"SERVICE"})), " ", True)
     with pytest.raises(ApiError) as err:
-        require_cp(Down(), Principal("rm", frozenset({"RM"})), "CP-1")
-    assert err.value.status == 503 and err.value.code == "ACCESS_CHECK_UNAVAILABLE"
+        require_cp(c, Principal("rm", frozenset({"RM"})), "CP-1")
+    assert err.value.status == 404 and err.value.code == "CP_NOT_FOUND"
 
 
 def test_file_store_rejects_escape(tmp_path):
@@ -189,22 +128,3 @@ def test_file_store_rejects_escape(tmp_path):
     with pytest.raises(ValueError):
         store.path("../outside.pdf")
 
-
-def test_dps_refuses_sql_server_without_snapshot_isolation():
-    """GAP-11: like Core, DPS will not run on SQL Server with READ_COMMITTED_SNAPSHOT off."""
-    from unittest.mock import MagicMock
-
-    from dps.db import make_engine, require_snapshot_isolation
-
-    require_snapshot_isolation(make_engine("sqlite://"))  # other databases are not checked
-
-    def engine(snapshot_on):
-        e = MagicMock()
-        e.dialect.name = "mssql"
-        conn = e.connect.return_value.__enter__.return_value
-        conn.execute.return_value.scalar.side_effect = [snapshot_on, "dps"]
-        return e
-
-    require_snapshot_isolation(engine(True))
-    with pytest.raises(RuntimeError, match=r"ALTER DATABASE \[dps\] SET READ_COMMITTED_SNAPSHOT ON"):
-        require_snapshot_isolation(engine(False))

@@ -49,7 +49,7 @@ RESTATED = ("AMENDED AND RESTATED TERM LOAN AGREEMENT\nThis Agreement amends and
 
 
 def _covenants(text: str, ctx: dict | None = None) -> list[dict]:
-    result = skills.run(load("covenants"), fake_job("ONBOARD", ctx), model_of(text), None, None)
+    result = skills.run(load("covenants"), fake_job("ONBOARD", ctx), model_of(text), None)
     return [f for f in result["fields"] if f["group"] == "FINANCIAL_COVENANT"]
 
 
@@ -168,7 +168,7 @@ def test_f10_a_facility_agreement_with_a_guarantee_clause_is_a_loan_agreement():
 
 def test_f10_a_waiver_names_the_approved_covenant_the_period_conditions_and_expiry():
     job = fake_job("EXTRACT_WAIVER", {"baseCovenants": BASE})
-    result = skills.run(load("waiver"), job, model_of(WAIVER), None, None)
+    result = skills.run(load("waiver"), job, model_of(WAIVER), None)
     [w] = [f for f in result["fields"] if f["group"] == "WAIVER"]
     v = w["value"]
     assert v["kind"] == "WAIVER" and v["target"]["appliedCovenantId"] == "AC-11" and v["target"]["clause"] == "21.2"
@@ -180,7 +180,7 @@ def test_f10_a_waiver_names_the_approved_covenant_the_period_conditions_and_expi
 
 
 def test_f10_a_waiver_without_the_approved_covenants_is_blocked():
-    result = skills.run(load("waiver"), fake_job("EXTRACT_WAIVER"), model_of(WAIVER), None, None)
+    result = skills.run(load("waiver"), fake_job("EXTRACT_WAIVER"), model_of(WAIVER), None)
     assert "BASE_MISSING" in {w["code"] for w in result["warnings"]}
     assert result["document"]["route"] == "NEEDS_REVIEW"
     [w] = [f for f in result["fields"] if f["group"] == "WAIVER"]
@@ -280,7 +280,7 @@ def test_f10_a_set_with_a_missing_document_or_a_bad_manifest_is_blocked():
     assert len(fields) == 2
     assert parse_manifest(b"{not json")[0] is None
     assert parse_manifest(b'{"asOfDate": "2026-03-31", "documents": [{"versionId": "x", "role": "MEMO"}]}')[0] is None
-    result = skills.run(load("reconcile_set"), fake_job("RECONCILE_SET"), None, None, None, raw=b"[]")
+    result = skills.run(load("reconcile_set"), fake_job("RECONCILE_SET"), None, None, raw=b"[]")
     assert result["status"] == "NEEDS_REVIEW" and "SET_MANIFEST_INVALID" in {w["code"] for w in result["warnings"]}
 
 

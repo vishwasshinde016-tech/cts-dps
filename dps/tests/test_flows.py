@@ -44,22 +44,6 @@ def add_document(database: Database, type_: str = "LOAN_AGREEMENT", name: str = 
         return d.id
 
 
-class FakeCore:
-    """What the statement reader asks the Spring app for: the loan currency, the profile, countries and FX rates."""
-
-    def cp_currency(self, cp):
-        return None
-
-    def cp_profile(self, cp):
-        return None
-
-    def country_profiles(self):
-        return []
-
-    def fx_rate(self, src, dst, on):
-        return None
-
-
 class FakeParser:
     def __init__(self, pages: list[Page]) -> None:
         self.pages = pages
@@ -84,7 +68,7 @@ def agreement_result(pages: list[Page], job_type: str = "EXTRACT_AGREEMENT", ctx
     """EXTRACT_AGREEMENT in the one pipeline (full review WP7): the covenants pack in the skills flow."""
     job = Job(id="j1", document_id="d1", job_type=job_type, tenant_id="default",
               request_json=json.dumps({"context": ctx or {}}))
-    return skills.run(load("covenants"), job, pages_model(pages), None, None)
+    return skills.run(load("covenants"), job, pages_model(pages), None)
 
 
 def doc_status(database: Database, doc_id: str) -> str:
@@ -131,12 +115,10 @@ def statement(database: Database, data: bytes, name: str, heavy: bool = True, pa
     return (reviewed_if_clean(flow) if reviewed else flow), doc_id
 
 
-def values(database: Database, cp: str = "CP-1", current: bool = True) -> dict[str, StatementValue]:
+def values(database: Database, cp: str = "CP-1") -> dict[str, StatementValue]:
+    """The CP's figures in cov_staging_value (one per line and date: a replaced value is only in the audit)."""
     with database.session_factory() as s:
-        q = select(StatementValue).where(StatementValue.cp_id == cp)
-        if current:
-            q = q.where(StatementValue.superseded.is_(False))
-        return {v.key: v for v in s.scalars(q)}
+        return {v.key: v for v in s.scalars(select(StatementValue).where(StatementValue.cp_id == cp))}
 
 
 GOOD_ROWS = [("Amounts in INR lakhs", None), ("EBITDA", 500), ("Short-term borrowings", 300),
@@ -177,18 +159,29 @@ def test_the_derived_values_switch_keeps_the_old_figures(database):
     assert v["TOTAL_DEBT"].derived and v["TOTAL_DEBT"].value == 10.0 and v["NET_DEBT"].value == 9.0
 
 
-def test_flow_b_new_upload_supersedes_and_rerun_is_idempotent(database):
+def test_flow_b_new_upload_replaces_keeps_the_old_value_in_the_audit_and_rerun_is_idempotent(database):
+    import json
+
+    from dps.models import AuditEvent
+
     statement(database, xlsx_bytes(GOOD_ROWS), "q1.xlsx")
     newer = [r if r[0] != "EBITDA" else ("EBITDA", 600) for r in GOOD_ROWS]
     flow, doc_id = statement(database, xlsx_bytes(newer), "q1-restated.xlsx")
     assert values(database)["EBITDA"].value == 6.0
-    assert len([v for v in values(database, current=False).values()]) >= 1
-    # Re-running the same document replaces its own rows instead of superseding them again.
+
+    def replaced():
+        with database.session_factory() as s:
+            return [json.loads(a.detail_json) for a in s.scalars(select(AuditEvent).where(
+                AuditEvent.action == "STATEMENT_VALUE_REPLACED"))]
+
+    assert [(r["key"], r["value"]) for r in replaced() if r["key"] == "EBITDA"] == [("EBITDA", 5.0)]
+    # Re-running the same document replaces its own rows: one EBITDA row, and no new audit line for its own values.
     deps = StatementDeps(database.session_factory, lambda d: xlsx_bytes(newer), FakeParser([]), True)
     StatementProcessingFlow(deps).kickoff(inputs={"job_id": "j2", "document_id": doc_id})
     with database.session_factory() as s:
         rows = s.scalars(select(StatementValue).where(StatementValue.key == "EBITDA")).all()
-    assert sorted((r.value, r.superseded) for r in rows) == [(5.0, True), (6.0, False)]
+    assert [r.value for r in rows] == [6.0]
+    assert [(r["key"], r["value"]) for r in replaced() if r["key"] == "EBITDA"] == [("EBITDA", 5.0)]
 
 
 def test_flow_b_csv_needs_review_then_reports_on_resume(database):
@@ -287,12 +280,12 @@ def job(database: Database, job_id: str) -> Job:
 
 
 def worker(tmp_path: Path, database: Database, runner, **kw) -> Worker:
-    return Worker(settings(tmp_path, **kw), database.session_factory, FakeCore(), {}, Ingestor(),
+    return Worker(settings(tmp_path, **kw), database.session_factory, object(), Ingestor(),
                   pack_runner=runner)
 
 
 def agreement_runner(db, j, model, raw):
-    skills.finish(db, j, skills.run(load("covenants"), j, pages_model(AGREEMENT_PAGES), None, None, db))
+    skills.finish(db, j, skills.run(load("covenants"), j, pages_model(AGREEMENT_PAGES), None, db))
 
 
 def test_the_worker_runs_an_agreement_job_in_the_skills_flow(database, tmp_path):
@@ -353,7 +346,7 @@ def test_worker_moves_statements_to_the_heavy_pool_and_fails_empty_ones(database
                 False)
 
     def runner(db, j, model, raw):
-        skills.finish(db, j, skills.run_job(j, model, None, None, db, "1", raw, statement_deps=deps))
+        skills.finish(db, j, skills.run_job(j, model, None, db, "1", raw, statement_deps=deps))
 
     w = worker(tmp_path, database, runner)
     w.run_once()
@@ -384,11 +377,9 @@ def test_claim_takes_expired_leases_and_respects_attempts(database):
 def test_the_pack_runner_wires_the_statement_reader(database, tmp_path):
     from dps.extraction.statement_pdf import PdfStatement  # noqa: F401 - the reader the deps point at
 
-    core = SpringClient("http://core", 1.0, "")
-    deps = statement_deps(settings(tmp_path, ocr_enabled=False), database, core)
+    deps = statement_deps(settings(tmp_path, ocr_enabled=False), database)
     assert deps.sandbox_read is not None and deps.heavy_pool is False and deps.report_derived_values is False
-    assert deps.loan_currency == core.cp_currency and deps.fx_rate == core.fx_rate
-    assert callable(build_pack_runner(settings(tmp_path, ocr_enabled=False), database, core))
+    assert callable(build_pack_runner(settings(tmp_path, ocr_enabled=False), database))
 
 
 @pytest.mark.skipif(not GOLDEN.exists(), reason="golden set not present")
@@ -403,53 +394,29 @@ def test_an_agreement_job_holds_a_covenant_the_rules_cannot_read(tmp_path):
     assert [f["source"]["page"] for f in held] == [2] and "proceeds of the Facility" in held[0]["source"]["quote"]
 
 
-# ---------- Core client ----------
+# ---------- the callback's client ----------
 
-def core_client(handler) -> SpringClient:
-    return SpringClient("http://core", 1.0, "", client=httpx.Client(base_url="http://core",
-                                                                   transport=httpx.MockTransport(handler)))
-
-
-def test_core_client_reads_what_the_statement_reader_needs_as_the_service():
-    """The 4 reads in contracts/spring-tools.yaml: CP currency and profile, country profiles, FX rate."""
+def test_the_callback_client_sends_the_service_identity_and_reports_an_outage():
     seen = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        path = request.url.path
-        if path.endswith("/CP-1/currency"):
-            return httpx.Response(200, json={"currency": "LKR"})
-        if path.endswith("/CP-1/profile"):
-            return httpx.Response(200, json={"currency": "LKR", "fiscalYearEndMonth": 12, "numberStyle": "WESTERN"})
-        if path == "/api/v1/settings/countries":
-            return httpx.Response(200, json=[{"country": "KE", "currency": "KES", "currencyWords": ["KShs"]}])
-        if path == "/api/v1/fx/convert":
-            return httpx.Response(200, json={"rate": 300.0}) if request.url.params["from"] == "USD" else \
-                httpx.Response(422, json={"code": "FX_RATE_MISSING"})
-        return httpx.Response(404)
+        return httpx.Response(202)
 
-    c = core_client(handler)
-    assert c.cp_currency("CP-1") == "LKR" and c.cp_currency("CP-9") is None
-    profile = c.cp_profile("CP-1")
-    assert (profile.currency, profile.fiscal_year_end_month, profile.number_style) == ("LKR", 12, "WESTERN")
-    assert c.country_profiles()[0]["currency"] == "KES" and len(seen) == 4
-    c.country_profiles()  # kept for five minutes
-    assert len(seen) == 4
-    assert c.fx_rate("USD", "LKR", date(2026, 3, 31)) == 300.0 and c.fx_rate("EUR", "LKR", date(2026, 3, 31)) is None
+    c = SpringClient("http://core", 1.0, "", client=httpx.Client(base_url="http://core",
+                                                                transport=httpx.MockTransport(handler)))
+    assert c._request("POST", "/api/v1/dps/callbacks").status_code == 202  # noqa: SLF001
     assert seen[0].headers["X-Roles"] == "SERVICE"
     bearer = SpringClient("http://core", 1.0, "tok", client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert bearer._headers == {"Authorization": "Bearer tok"}
 
-
-def test_core_client_never_fails_a_statement_when_spring_is_down():
     def offline(request):
         raise httpx.ConnectError("refused")
 
-    c = core_client(offline)
-    assert c.cp_currency("CP-1") is None and c.cp_profile("CP-1") is None and c.country_profiles() == []
-    assert c.fx_rate("USD", "INR", date(2026, 3, 31)) is None
+    down = SpringClient("http://core", 1.0, "", client=httpx.Client(base_url="http://core",
+                                                                   transport=httpx.MockTransport(offline)))
     with pytest.raises(SpringUnavailable):
-        c._request("GET", "/x")  # noqa: SLF001 - the transport error is a SpringUnavailable
+        down._request("POST", "/api/v1/dps/callbacks")  # noqa: SLF001 - retried later, never lost
 
 
 def test_renew_lease_extends_only_the_holders_lock(database):
@@ -482,3 +449,42 @@ def test_worker_heartbeat_keeps_a_long_job_from_being_taken_over(database, tmp_p
     assert seen["other"] is None, "a second worker must not claim a job whose lease is being renewed"
     assert seen["until"] > started + timedelta(seconds=3)
     assert job(database, job_id).status == jobs.DONE
+
+
+def test_a_hung_job_stops_being_renewed_after_the_maximum_time(database, tmp_path):
+    """A job thread that hangs keeps no lease for ever: after worker_job_max_seconds another worker may take it."""
+    import time as _time
+
+    add_job(database, add_document(database))
+    seen = {}
+
+    def hung(db, j, model, raw):
+        _time.sleep(4.5)  # lease 3 s, renewed each second for at most 1 s, so it lapses during this sleep
+        with database.session_factory() as s:
+            seen["other"] = jobs.claim(s, "w-other", "STANDARD", 3, 3)
+        db.rollback()
+
+    w = worker(tmp_path, database, hung, worker_lease_seconds=3, worker_job_max_seconds=1)
+    w.run_once()
+    assert seen["other"] is not None, "after the maximum time the lease must lapse so the job can be retried"
+
+
+def test_a_figure_cts_ingested_itself_is_never_read_or_replaced_by_dps(database):
+    """cov_staging_value is shared: CTS's own ingestion writes figures there under its data sources. A DPS statement
+    for the same CP, date and line must leave that row alone (before, DPS deleted it as "the old value")."""
+    from sqlalchemy import func, text, update
+
+    with database.session_factory() as s:
+        s.add(StatementValue(cp_id="CP-1", key="EBITDA", value=777.0, unit="INR_LAKH", as_of_date=date(2026, 3, 31),
+                             source_type="DOCUMENT"))
+        s.commit()
+        s.execute(update(StatementValue).values(data_source_table_id="cts-rest-source"))  # now a CTS row
+        s.commit()
+        assert s.scalar(select(func.count()).select_from(StatementValue)) == 0  # DPS does not see it
+    flow, _ = statement(database, xlsx_bytes(GOOD_ROWS), "fs.xlsx")
+    assert flow.state.outcome == "REPORTED"
+    assert values(database)["EBITDA"].value == 5  # DPS's own figure (500 lakh = 5 crore)
+    with database.engine.connect() as conn:
+        cts = conn.execute(text("SELECT num_value FROM cov_staging_value WHERE data_source_table_id = "
+                                "'cts-rest-source'")).scalars().all()
+    assert cts == [777.0]  # CTS's figure is still there, unchanged

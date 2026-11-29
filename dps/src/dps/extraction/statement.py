@@ -19,8 +19,16 @@ from dps.parse.engine import ParseError
 # Catalog key → label phrases (lower case, matched on whole words; longest phrase wins).
 LINE_ALIASES: dict[str, list[str]] = {
     "REVENUE": ["revenue from operations", "total revenue", "net sales", "revenue", "revenues", "turnover"],
-    "EBITDA": ["ebitda", "operating profit before depreciation"],
-    "EBIT": ["ebit", "operating profit"],
+    # The long forms name depreciation too: longest phrase wins, so they must be here or the EBITDA line is read as
+    # depreciation (UI test, 29 Nov 2026: "Earnings before interest, tax, depreciation and amortisation" -> 23.0).
+    "EBITDA": ["ebitda", "operating profit before depreciation",
+               "earnings before interest, tax, depreciation and amortisation",
+               "earnings before interest, taxes, depreciation and amortisation",
+               "earnings before interest, tax, depreciation and amortization",
+               "earnings before interest, taxes, depreciation and amortization",
+               "earnings before interest, taxes, depreciation, and amortization",
+               "profit before interest, tax, depreciation and amortisation"],
+    "EBIT": ["ebit", "operating profit", "earnings before interest and tax", "earnings before interest and taxes"],
     "DEPRECIATION": ["depreciation and amortisation", "depreciation and amortization", "depreciation"],
     "INTEREST_PAID": ["interest paid", "finance costs", "finance cost", "interest expense"],
     "PRINCIPAL_PAID": ["principal repaid", "principal paid", "repayment of borrowings", "principal repayment"],

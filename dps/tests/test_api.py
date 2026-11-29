@@ -48,41 +48,30 @@ def test_the_old_covenexa_routes_are_gone(client):
         assert client.request(method, path, headers=h()).status_code in (404, 405), path
 
 
-class _Deadlock(Exception):
-    def __str__(self) -> str:
-        return "(1205, b'Transaction was deadlocked on lock resources with another process')"
-
-
 def test_lock_conflicts_are_recognised():
+    """MySQL's codes as PyMySQL raises them (args[0]); an id that merely contains 1205 is not one."""
     from dps.errors import is_lock_conflict
 
-    assert is_lock_conflict(_Deadlock())
+    assert is_lock_conflict(Exception(1213, "Deadlock found when trying to get lock; try restarting transaction"))
+    assert is_lock_conflict(Exception(1205, "Lock wait timeout exceeded; try restarting transaction"))
     assert is_lock_conflict(Exception("database is locked"))
-    assert is_lock_conflict(Exception("(1222, b'Lock request time out period exceeded')"))
-    assert not is_lock_conflict(Exception("(208, b'Invalid object name')"))
-
-
-def test_string_parameters_are_sent_as_varchar_on_sql_server():
-    from sqlalchemy import select
-    from sqlalchemy.dialects import mssql
-
-    sql = str(select(Document.id).where(Document.sha256 == "abc").compile(dialect=mssql.dialect()))
-    assert "CAST(" in sql and "AS VARCHAR(64))" in sql
+    assert is_lock_conflict(Exception(2013, "Lost connection to MySQL server during query"))
+    assert not is_lock_conflict(Exception(1146, "Table 'cov_monitoring.x' doesn't exist"))
+    assert not is_lock_conflict(Exception("job a1205b failed"))
 
 
 # ---------- the bank app's data-source contract (/api/data/values) ----------
 
-def add_value(app, cp, key, value, as_of, superseded=False, doc_id=None, unit="AED mn"):
+def add_value(app, cp, key, value, as_of, doc_id=None, unit="AED mn"):
     with session(app) as s:
         s.add(StatementValue(cp_id=cp, key=key, value=value, unit=unit, as_of_date=as_of,
-                             source_type="DOCUMENT", superseded=superseded, document_id=doc_id, page=3))
+                             source_type="DOCUMENT", document_id=doc_id, page=3))
         s.commit()
 
 
 def test_values_point_in_time_and_window(client, app):
     add_value(app, "CP-1", "EBITDA", 200.0, date(2025, 12, 31))
     add_value(app, "CP-1", "EBITDA", 210.0, date(2026, 3, 31))
-    add_value(app, "CP-1", "EBITDA", 999.0, date(2026, 3, 31), superseded=True)
     add_value(app, "CP-1", "INTEREST_PAID", 41.0, date(2026, 3, 31))
     add_value(app, "CP-1", "EBITDA", 230.0, date(2026, 6, 30))
 

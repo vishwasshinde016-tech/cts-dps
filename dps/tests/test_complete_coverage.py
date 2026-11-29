@@ -52,7 +52,7 @@ class Reader:
 
 
 def run(pages, gateway=None):
-    return skills.run(load("covenants"), fake_job("EXTRACT_AGREEMENT"), {"pages": pages}, gateway, None)
+    return skills.run(load("covenants"), fake_job("EXTRACT_AGREEMENT"), {"pages": pages}, gateway)
 
 
 def ledger_of(result):

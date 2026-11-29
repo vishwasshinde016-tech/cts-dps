@@ -11,7 +11,7 @@ from test_phase3_analyze import model_of
 from test_phase4_skills import AMENDMENT, CERTIFICATE, fake_job, make_worker, submit
 
 from dps import jobs
-from dps.models import Job
+from dps.models import Job, control_key
 from dps.skills import load
 from dps.skills import runner as skills
 
@@ -26,7 +26,7 @@ BASE = [{"appliedCovenantId": "AC-11", "name": "Debt Service Coverage Ratio", "o
 
 def test_amendment_uses_spring_approved_covenants():
     job = fake_job("EXTRACT_AMENDMENT", {"baseCovenants": BASE})
-    result = skills.run(load("amendment_diff"), job, model_of(AMENDMENT), None, None)
+    result = skills.run(load("amendment_diff"), job, model_of(AMENDMENT), None)
     changes = {f["value"]["metric"]: f["value"]["change"] for f in result["fields"]}
     assert changes["DSCR"]["type"] == "CHANGE" and changes["DSCR"]["appliedCovenantId"] == "AC-11"
     assert changes["ICR"]["type"] == "DELETE" and changes["ICR"]["appliedCovenantId"] == "AC-12"
@@ -98,7 +98,7 @@ def test_onboard_job_classifies_then_extracts(client, app, settings, tmp_path):
 
     res = client.get(f"/dps/v1/jobs/{agr}/result", headers=SERVICE).json()
     check("result", res)
-    assert res["classification"]["type"] == "LOAN_AGREEMENT" and res["pipeline"]["skillPack"] == "covenants/3.1.0"
+    assert res["classification"]["type"] == "LOAN_AGREEMENT" and res["pipeline"]["skillPack"] == "covenants/3.1.1"
     groups = {f["group"] for f in res["fields"]}
     assert "FINANCIAL_COVENANT" in groups and "SCHEDULE_TERM" in groups
     assert any(i["kind"] == "ISSUER" for i in res["identifiers"])
@@ -156,15 +156,15 @@ def test_events_are_pushed_to_spring_in_order_at_least_once(client, app, setting
                                                               transport=httpx.MockTransport(handler)))
     submit(client, app, "EXTRACT_CERTIFICATE", text_pdf([CERTIFICATE]), ".pdf", "application/pdf", "push-1",
            "key-push-1")
-    w = Worker(settings, app.state.db.session_factory, core, {})
+    w = Worker(settings, app.state.db.session_factory, core)
     assert w.push_events() == 0  # not configured: pull only
     settings.events_push_path = "/api/v1/dps-tools/events"
     assert w.push_events() == 0  # Spring down: nothing lost, cursor unchanged
     with app.state.db.session_factory() as s:
-        assert s.get(PushCursor, "spring").seq == 0
+        assert s.get(PushCursor, control_key(PushCursor, "spring")).seq == 0
     state["down"] = False
     w._push_after = 0
     assert w.push_events() == 1 and received[0]["type"] == "dps.job.accepted"
     assert w.push_events() == 0  # nothing new
     with app.state.db.session_factory() as s:
-        assert s.get(PushCursor, "spring").seq == received[-1]["seq"]
+        assert s.get(PushCursor, control_key(PushCursor, "spring")).seq == received[-1]["seq"]

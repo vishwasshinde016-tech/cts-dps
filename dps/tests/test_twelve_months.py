@@ -149,7 +149,7 @@ def test_comparatives_never_replace_a_periods_own_statement(database):  # noqa: 
                                     [LineValue("PAT", 400.0, "INR_CR")], "2026-03", 6)
         s.commit()
         rows = {(r.as_of_date, r.source_type): r.value for r in s.scalars(select(StatementValue).where(
-            StatementValue.key == "PAT", StatementValue.superseded.is_(False)))}
+            StatementValue.key == "PAT"))}
     assert rows == {(date(2025, 9, 30), "DOCUMENT"): 210.0, (date(2026, 3, 31), "COMPARATIVE"): 400.0}
 
 
@@ -164,6 +164,5 @@ def test_a_reported_half_year_statement_builds_its_twelve_months(database):  # n
     flow, doc_id = statement(database, csv, "h1.csv", as_of=date(2026, 9, 30), derived=True)
     assert flow.state.outcome == "REPORTED"
     with database.session_factory() as s:
-        ttm = s.scalar(select(StatementValue).where(StatementValue.key == "EBITDA_TTM",
-                                                     StatementValue.superseded.is_(False)))
+        ttm = s.scalar(select(StatementValue).where(StatementValue.key == "EBITDA_TTM"))
     assert ttm is not None and ttm.value == 1200.0 and ttm.derived and ttm.period_months == 12

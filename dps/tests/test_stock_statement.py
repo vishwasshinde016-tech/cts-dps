@@ -106,7 +106,7 @@ def test_negative_and_indian_grouping():
 
 def test_the_pack_runs_and_the_app_view_fills_the_stock_block():
     job = fake_job("EXTRACT_STOCK_STATEMENT")
-    result = skills.run(load("stock_statement"), job, model_of(STATEMENT), None, None)
+    result = skills.run(load("stock_statement"), job, model_of(STATEMENT), None)
     out = app_view({**result, "classification": None}, "STOCK_STATEMENT")
     jsonschema.Draft202012Validator(_schema("app-result"), registry=_registry()).validate(out)
     stock = out["stockStatement"]

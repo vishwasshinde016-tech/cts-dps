@@ -104,11 +104,10 @@ def test_the_ai_readers_of_a_document_are_counted_even_from_another_thread(datab
         t.join()
         jobs.finish(db, j, jobs.DONE)
 
-    from test_flows import FakeCore
 
     from dps import jobs
 
-    assert Worker(settings(tmp_path), database.session_factory, FakeCore(), {}, Ingestor(),
+    assert Worker(settings(tmp_path), database.session_factory, object(), Ingestor(),
                   pack_runner=runner).run_once()
     with database.session_factory() as s:
         [row] = s.scalars(select(AiUsage)).all()

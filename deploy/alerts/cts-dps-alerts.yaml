@@ -5,7 +5,7 @@
 # dps_review_backlog, dps_review_mapping_backlog, dps_review_oldest_wait_seconds. Per model call (Document Agent):
 # dps_ai_calls_total{status}, dps_ai_unavailable_total, dps_ai_tokens_total, dps_ai_budget_spent_total (the month's
 # budget is spent: calls refused before they leave), dps_ai_refused_total (content filter). From other sources:
-# dps_calibration_error (the weekly offline calibration job), dps_db_deadlocks_total (SQL Server exporter).
+# dps_calibration_error (the weekly offline calibration job), dps_db_deadlocks_total (MySQL exporter).
 groups:
   - name: cts-dps
     rules:

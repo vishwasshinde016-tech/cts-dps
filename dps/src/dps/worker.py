@@ -23,13 +23,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from dps import callback, jobs
 from dps.agent import usage
-from dps.db import Database, require_snapshot_isolation
+from dps.db import Database
 from dps.ingest.file_store import FileStore
 from dps.ingest.pipeline import QUARANTINE, IngestFailed, Ingestor
 from dps.integrations.spring import SpringClient, SpringUnavailable
-from dps.models import Document, Job, utcnow
+from dps.models import Document, Job, control_key, utcnow
 from dps.ops import observability as obs
-from dps.profiles import currency_words
 from dps.settings import Settings, get_settings, llm_allowed, runtime_settings
 from dps.skills.statement_lines.reader import ContentFailed, NeedsHeavyPool
 
@@ -43,14 +42,13 @@ ACTOR = "dps-worker"
 
 class Worker:
     def __init__(self, settings: Settings, session_factory: sessionmaker[Session], core: SpringClient,
-                 runners: dict | None = None, ingestor: Ingestor | None = None,
+                 ingestor: Ingestor | None = None,
                  page_models: dict[str, dict] | None = None,
                  analyzer: Callable[[Session, Job, dict], None] | None = None,
                  pack_runner: Callable[[Session, Job, dict | None, bytes | None], None] | None = None) -> None:
         self.settings = settings
         self.session_factory = session_factory
         self.core = core
-        self.runners = runners or {}  # unused since the one pipeline (full review WP7); kept for callers
         self.ingestor = ingestor
         # sha256 -> page model built by the ingest step; the flows' parser reads it instead of parsing again.
         self.page_models = page_models if page_models is not None else {}
@@ -91,7 +89,7 @@ class Worker:
 
         pushed = 0
         with self.session_factory() as db:
-            cursor = db.get(PushCursor, "spring")
+            cursor = db.get(PushCursor, control_key(PushCursor, "spring"))
             if cursor is None:
                 cursor = PushCursor(name="spring", seq=0)
                 db.add(cursor)
@@ -99,8 +97,7 @@ class Worker:
             events, last = feed.read(db, cursor.seq, self.settings.events_push_batch)
             if not events:
                 return 0
-            events = callback.enrich(db, events, self.settings.pipeline_version,
-                                     self.settings.events_push_max_result_kb)
+            events = callback.enrich(db, events, self.settings.pipeline_version)
             try:
                 resp = self._post_events(path, events)
             except (SpringUnavailable, httpx.HTTPError) as ex:
@@ -269,9 +266,6 @@ class Worker:
     def _process(self, db: Session, job: Job) -> None:
         doc = db.get(Document, job.document_id)
         token = jobs.worker_attempt.set((job.id, self.settings.worker_id, job.attempts))
-        from dps.integrations.spring import CORRELATION
-
-        correlation = CORRELATION.set(job.correlation_id)  # every Spring call of this job carries it
         cancel_check = jobs.CANCEL_CHECK.set(self._cancel_check(job.id))  # AI readers stop when it is cancelled
         stop = self._start_heartbeat(job.id, job.attempts)
         # The job's trace (observability, 23 Nov 2026). In Langfuse: the trace name is the job type, the session is
@@ -295,7 +289,6 @@ class Worker:
             finally:
                 stop.set()
                 jobs.worker_attempt.reset(token)
-                CORRELATION.reset(correlation)
                 jobs.CANCEL_CHECK.reset(cancel_check)
                 self.page_models.clear()  # sequential worker: never keep a page model past its job
 
@@ -454,12 +447,18 @@ class Worker:
         return True
 
     def _start_heartbeat(self, job_id: str, attempt: int) -> threading.Event:
-        """Renews the job's lease every third of its length until the returned event is set."""
+        """Renews the job's lease every third of its length until the returned event is set, for at most
+        ``worker_job_max_seconds``: a hung job then loses its lease like a dead worker's."""
         stop = threading.Event()
         lease = self.settings.worker_lease_seconds
+        give_up = time.monotonic() + self.settings.worker_job_max_seconds
 
         def beat() -> None:
             while not stop.wait(max(1.0, lease / 3)):
+                if time.monotonic() > give_up:
+                    log.error("Job %s: still running after %.0f s; its lease is no longer renewed", job_id,
+                              self.settings.worker_job_max_seconds)
+                    return
                 try:
                     with self.session_factory() as db:
                         if not jobs.renew_lease(db, job_id, self.settings.worker_id, lease, attempt):
@@ -514,19 +513,17 @@ def build_ingestor(settings: Settings) -> Ingestor:
 
 
 def build_analyzer(settings: Settings, database: Database) -> Callable[[Session, Job, dict], None]:
-    """ANALYZE on the model gateway (small route) and Spring's lookup tool."""
+    """ANALYZE on the model gateway (small route)."""
     from dps.agent.gateway import from_settings
     from dps.analyze import analysis
-    from dps.integrations.spring_tools import SpringTools
 
     gateway = from_settings(settings, database.session_factory) if llm_allowed(settings) else None
-    tools = SpringTools.from_settings(settings)
 
     def run(db: Session, job: Job, model: dict) -> None:
         from dps.flows.skill_job import run_skill_job
 
         run_skill_job(job.id, job.job_type,
-                      lambda: analysis.analyze(model, job, gateway, tools, settings.pipeline_version,
+                      lambda: analysis.analyze(model, job, gateway, settings.pipeline_version,
                                                settings.loan_account_pattern or None,
                                                settings.facility_id_pattern or None),
                       lambda result: analysis.finish(db, job, result))
@@ -534,9 +531,8 @@ def build_analyzer(settings: Settings, database: Database) -> Callable[[Session,
     return run
 
 
-def statement_deps(settings: Settings, database: Database, core: SpringClient,
-                   page_models: dict[str, dict] | None = None, gateway=None):
-    """Wire sandboxed statement parsing, optional AI, and borrower settings from Core."""
+def statement_deps(settings: Settings, database: Database, gateway=None):
+    """Wire sandboxed statement parsing and optional AI (the loan currency and FX rates come in the request)."""
     from dps.ingest.inspect import declared_format
     from dps.ingest.pipeline import page_hint, sandbox_parser
     from dps.parse.sandbox import ParseRequest
@@ -568,26 +564,20 @@ def statement_deps(settings: Settings, database: Database, core: SpringClient,
 
     return StatementDeps(database.session_factory, read_file, None, heavy, second_reader=second_reader,
                          entity=settings.statement_entity, fiscal_year_end_month=settings.fiscal_year_end_month,
-                         loan_currency=core.cp_currency, fx_rate=core.fx_rate,
                          default_currency=settings.default_currency,
-                         loan_profile=core.cp_profile, currency_words=lambda: currency_words(core.country_profiles()),
                          report_derived_values=settings.report_derived_values, sandbox_read=sandbox_read,
                          skip_confident_ai=settings.ai_skip_confident)
 
 
-def build_pack_runner(settings: Settings, database: Database, core: SpringClient | None = None,
-                      page_models: dict[str, dict] | None = None, *, require_ai: bool = False):
+def build_pack_runner(settings: Settings, database: Database, *, require_ai: bool = False):
     """The one pipeline (full review WP7): every job type that reads a document runs its skill pack in the skills
     flow (EXTRACT_AGREEMENT, EXTRACT_STATEMENT, EXTRACT_SANCTION, EXTRACT_CERTIFICATE, EXTRACT_AMENDMENT,
     EXTRACT_WAIVER, ONBOARD, RECONCILE_SET, DRAFT_COMMENTARY)."""
     from dps.agent.gateway import from_settings
-    from dps.integrations.spring_tools import SpringTools
     from dps.skills import runner as skills
 
     gateway = from_settings(settings, database.session_factory) if llm_allowed(settings) else None
-    tools = SpringTools.from_settings(settings)
-    statements = statement_deps(settings, database, core or SpringClient.from_settings(settings), page_models,
-                                gateway)
+    statements = statement_deps(settings, database, gateway)
 
     def save(db: Session, job: Job, result: dict) -> None:
         if require_ai and (job.job_type in ("ONBOARD", "AUTO") or job.job_type.startswith("EXTRACT_")) \
@@ -603,7 +593,7 @@ def build_pack_runner(settings: Settings, database: Database, core: SpringClient
         from dps.flows.skill_job import run_skill_job
 
         run_skill_job(job.id, job.job_type,
-                      lambda: skills.run_job(job, model, gateway, tools, db, settings.pipeline_version, raw,
+                      lambda: skills.run_job(job, model, gateway, db, settings.pipeline_version, raw,
                                              scorer_dir=settings.scorer_dir, statement_deps=statements),
                       lambda result: save(db, job, result))
 
@@ -617,7 +607,6 @@ def main() -> None:  # pragma: no cover - process entry point
     settings = runtime_settings()
     obs.setup("dps-worker-heavy" if settings.worker_pool == "HEAVY" else "dps-worker")
     database = Database(settings.database_url)
-    require_snapshot_isolation(database.engine)
     core = SpringClient.from_settings(settings)
     stop = {"flag": False}
     signal.signal(signal.SIGTERM, lambda *_: stop.update(flag=True))
@@ -628,7 +617,7 @@ def main() -> None:  # pragma: no cover - process entry point
     # One API: callbacks must not wait for a long job to end, so the scheduler also runs on its own thread
     # (its own worker id: the leader lock still lets one process push).
     scheduler = Worker(settings.model_copy(update={"worker_id": f"{settings.worker_id}-scheduler"}),
-                       database.session_factory, core, {})
+                       database.session_factory, core)
     threading.Thread(target=run_scheduler, args=(scheduler, stop), name="dps-scheduler", daemon=True).start()
     for w in workers:
         w.runs_scheduler = False
@@ -653,9 +642,9 @@ def main() -> None:  # pragma: no cover - process entry point
 def _one_worker(settings: Settings, database: Database, core: SpringClient) -> Worker:
     page_models: dict[str, dict] = {}
     ingestor = build_ingestor(settings) if settings.ingest_enabled else None
-    return Worker(settings, database.session_factory, core, {}, ingestor, page_models,
+    return Worker(settings, database.session_factory, core, ingestor, page_models,
                   build_analyzer(settings, database),
-                  build_pack_runner(settings, database, core, page_models, require_ai=True))
+                  build_pack_runner(settings, database, require_ai=True))
 
 
 def run_scheduler(worker: Worker, stop: dict, sleep: Callable[[float], None] = time.sleep,
@@ -695,7 +684,9 @@ def heartbeat_healthy(settings: Settings) -> bool:
         age = time.time() - path.stat().st_mtime
     except OSError:
         return False
-    return 0 <= age <= max(60, settings.worker_lease_seconds)
+    # -5 s: the file system's clock and time.time() can differ by a moment (Windows): a fresh file can look newer
+    # than now
+    return -5 <= age <= max(60, settings.worker_lease_seconds)
 
 
 if __name__ == "__main__":  # pragma: no cover

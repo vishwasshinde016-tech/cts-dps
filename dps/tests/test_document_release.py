@@ -7,9 +7,8 @@ import json
 from datetime import timedelta
 from pathlib import Path
 
-import httpx
 import pytest
-from stub_spring import LIBRARY, StubSpring
+from stub_spring import StubSpring
 from test_architect_gaps import AGREEMENT_TEXT, BASE
 from test_flows import GOOD_ROWS
 from test_flows import xlsx_bytes as statement_workbook
@@ -90,29 +89,17 @@ def test_amendment_ambiguous_metric_preserves_both_approved_records():
 
 
 def _worker(app, settings, tmp_path, monkeypatch):
+    """The real worker wiring; its only route to CTS is a recording stand-in (stub.asked() lists anything but the
+    callback)."""
     stub = StubSpring()
-
-    def core_response(request):
-        path = request.url.path
-        if path == "/api/v1/covenants":
-            return httpx.Response(200, json={"content": LIBRARY, "last": True})
-        if path == "/api/v1/formulas/validate":
-            return httpx.Response(200, json={"valid": True, "errors": []})
-        if path == "/api/v1/data-events":
-            return httpx.Response(200, json={})
-        if path == "/api/v1/credit-proposals/CP-1/currency":
-            return httpx.Response(200, json={"currency": "INR"})
-        return stub.handle(request)
-
-    http = httpx.Client(base_url="http://spring", transport=httpx.MockTransport(core_response))
-    core = SpringClient("http://spring", 5, client=http)
+    core = SpringClient("http://spring", 5, client=stub.client())
     monkeypatch.setattr(SpringClient, "from_settings", classmethod(lambda cls, settings: core))
     settings.derived_dir = tmp_path / "derived"
     settings.staging_dir = tmp_path / "staging"
     db = app.state.db
-    page_models = {}
-    return Worker(settings, db.session_factory, core, {}, build_ingestor(settings), page_models,
-                  build_analyzer(settings, db), build_pack_runner(settings, db, core, page_models))
+    worker = Worker(settings, db.session_factory, core, build_ingestor(settings), {},
+                    build_analyzer(settings, db), build_pack_runner(settings, db))
+    return worker, stub
 
 
 def _docx() -> bytes:
@@ -168,11 +155,12 @@ GOLDEN = Path(__file__).resolve().parents[2] / "golden-set" / "documents"
 ], ids=["analyze", "onboard-pdf", "onboard-word", "onboard-scan", "agreement", "sanction", "amendment", "certificate",
         "statement-pdf", "statement-scan", "statement-xlsx", "statement-xls", "statement-csv", "commentary"])
 def test_document_job_matrix(client, app, settings, tmp_path, monkeypatch, kind, extension, media, fixture, context):
-    worker = _worker(app, settings, tmp_path, monkeypatch)
+    worker, cts = _worker(app, settings, tmp_path, monkeypatch)
     response = submit(client, app, kind, fixture(), extension, media, "matrix-version", "matrix-key", **context)
     assert response.status_code == 202, response.text
     job_id = response.json()["jobId"]
     assert worker.run_once()
+    assert cts.asked() == []  # every document type: DPS asked CTS nothing (architect's flow)
     result = client.get(f"/dps/v1/jobs/{job_id}/result", headers=SERVICE)
     assert result.status_code == 200, result.text
     body = result.json()
@@ -189,7 +177,7 @@ def test_document_job_matrix(client, app, settings, tmp_path, monkeypatch, kind,
 
 def test_shadow_statement_preserves_preview_without_publishing(client, app, settings, tmp_path, monkeypatch):
     settings.rollout_default = "SHADOW"
-    worker = _worker(app, settings, tmp_path, monkeypatch)
+    worker, _ = _worker(app, settings, tmp_path, monkeypatch)
     workbook = statement_workbook(GOOD_ROWS)
     response = submit(client, app, "EXTRACT_STATEMENT", workbook, ".xlsx", SHEET, "shadow-version",
                       "shadow-key", asOfDate="2026-03-31")

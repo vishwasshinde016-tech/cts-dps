@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -24,6 +24,8 @@ def make_engine(url: str) -> Engine:
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": SQLITE_BUSY_SECONDS}
     if backend == "mysql":
         kwargs["isolation_level"] = "READ COMMITTED"
+        # a connection idle longer than this is replaced before use: networks and AWS RDS proxies drop idle ones
+        kwargs["pool_recycle"] = 280
         kwargs["connect_args"] = {"charset": "utf8mb4"}
     engine = create_engine(url, **kwargs)
     if backend == "sqlite" and make_url(url).database not in (None, "", ":memory:"):
@@ -44,23 +46,6 @@ def make_engine(url: str) -> Engine:
                 cursor.execute("SET time_zone = '+00:00'")
     return engine
 
-
-def require_snapshot_isolation(engine: Engine) -> None:
-    """On SQL Server, refuses to start unless READ_COMMITTED_SNAPSHOT is on (as Core does, review GAP-11).
-
-    Without it, readers wait on writers and concurrent uploads time out or deadlock. Other databases
-    (SQLite in tests and the local stack) are not checked.
-    """
-    if engine.dialect.name != "mssql":
-        return
-    with engine.connect() as conn:
-        on = conn.execute(text(
-            "SELECT is_read_committed_snapshot_on FROM sys.databases WHERE name = DB_NAME()")).scalar()
-        name = conn.execute(text("SELECT DB_NAME()")).scalar()
-    if not on:
-        raise RuntimeError(
-            f"READ_COMMITTED_SNAPSHOT is off for database {name}. Ask a DBA to run: "
-            f"ALTER DATABASE [{name}] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE; then start DPS again.")
 
 
 class Database:

@@ -15,7 +15,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-MIN_LABELLED = 200
 SAMPLE_RATE = 0.03
 DEFAULT_THRESHOLDS = {"HIGH": None, "MEDIUM": 0.95, "LOW": 0.90}  # HIGH: always reviewed in the first release
 RISK = {"LOW": 0.0, "MEDIUM": 0.5, "HIGH": 1.0}

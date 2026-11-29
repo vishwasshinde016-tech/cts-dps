@@ -133,7 +133,8 @@ def test_spring_gets_trace_context_without_baggage(spans):
     try:
         with httpx.Client(base_url="http://spring", transport=httpx.MockTransport(respond)) as client, obs.span("job"):
             trace_id, span_id = obs.current_ids()
-            assert SpringClient("http://spring", 5, client=client).cp_currency("CP-1") == "INR"
+            assert SpringClient("http://spring", 5, client=client)._request(  # noqa: SLF001 - the callback
+                "POST", "/api/v1/dps/callbacks").status_code == 200
     finally:
         context.detach(token)
 
@@ -268,7 +269,7 @@ def test_a_finding_opens_its_ai_read_and_model_call_and_the_rows_open_the_trace(
     import json
 
     from sqlalchemy import select
-    from test_flows import FakeCore, Ingestor, add_document, add_job, settings
+    from test_flows import Ingestor, add_document, add_job, settings
 
     from dps import jobs
     from dps.db import Base, Database
@@ -301,7 +302,7 @@ def test_a_finding_opens_its_ai_read_and_model_call_and_the_rows_open_the_trace(
         db.commit()
         jobs.finish(db, job, jobs.DONE)
 
-    assert Worker(settings(tmp_path), database.session_factory, FakeCore(), {}, Ingestor(),
+    assert Worker(settings(tmp_path), database.session_factory, object(), Ingestor(),
                   pack_runner=pack_runner).run_once()
     finished = {s.name: s for s in spans.get_finished_spans()}
     job_span, read_span = finished["dps.job"], finished["dps.ai.read covenants"]
