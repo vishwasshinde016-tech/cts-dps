@@ -73,14 +73,18 @@ fi
 qn -e "DROP USER IF EXISTS 'dps_dba_test'@'%'" >/dev/null
 
 echo "== 4. An older CTS database (cov_applied_covenant without onboarding_status) stops before any change"
-APPLIED="$(qn -e "SHOW CREATE TABLE cov_applied_covenant; CHECKSUM TABLE cov_applied_covenant;")"
-qn -e "ALTER TABLE cov_applied_covenant RENAME COLUMN onboarding_status TO status_old" >/dev/null
+# the office's CHECK rule ck_applied_status uses the column: MySQL renames it only without the rule (put back after)
+CK="CONSTRAINT ck_applied_status CHECK ((onboarding_status in ('active','suspended','expired')))"
+out="$(q -e "ALTER TABLE cov_applied_covenant DROP CHECK ck_applied_status, RENAME COLUMN onboarding_status TO status_old")"
+[ -z "$out" ] || bad "could not make the older database: $out"
 out="$(run)"
 echo "$out" | grep -q "ERROR 1242" && ok "older database: stopped with ERROR 1242" || bad "older database did not stop: $out"
-qn -e "ALTER TABLE cov_applied_covenant RENAME COLUMN status_old TO onboarding_status" >/dev/null
+out="$(q -e "ALTER TABLE cov_applied_covenant RENAME COLUMN status_old TO onboarding_status, ADD $CK")"
+[ -z "$out" ] || bad "could not restore the office table: $out"
 same "$(snap)" "$OFFICE" "older database: unchanged"
 
 echo "== 4b. The real run (root)"
+APPLIED="$(qn -e "SHOW CREATE TABLE cov_applied_covenant; CHECKSUM TABLE cov_applied_covenant;")"
 out="$(run)"
 echo "$out" | grep -q ERROR && bad "update failed: $(echo "$out" | grep ERROR)" || ok "update ran without an error"
 echo "$out" | grep -A1 -E "expect" | sed 's/^/     /'
