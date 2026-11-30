@@ -157,7 +157,9 @@ service. Follow these rules exactly:
 
 States the screens show: `sent` (DPS is reading), `needs_review` (read, a person should check), `done`, `failed`
 (with `error`). Errors from the upload: `400` `INVALID_PURPOSE` / `INVALID_DOCUMENT_TYPE` / `EMPTY_FILE`, `413`
-`FILE_TOO_LARGE`, and DPS's own refusal as `DPS_REFUSED` (e.g. a statement in another currency than the loan).
+`FILE_TOO_LARGE`, and DPS's own refusal as `DPS_REFUSED` (e.g. an amendment for a CP with no approved covenants,
+`BASE_REQUIRED`; a file whose content is not its type, `FILE_REFUSED`). A statement in another currency than the loan
+is read and shown with a warning; its figures are only stored once an FX rate is given.
 
 ## Database
 
