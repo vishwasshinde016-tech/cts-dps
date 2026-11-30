@@ -565,7 +565,7 @@ def build() -> None:
           p("Hand-over, in order", H2),
           table([["#", "Who", "What"],
                  ["1", "DBA", "Run db/cts-db-update.sql once (README-DBA.md: RDS setting, snapshot, password, checks)."],
-                 ["2", "CTS developer", "Take the integrated app (private repo cts-with-dps), or give COPILOT-PROMPT.md to GitHub Copilot in the office CTS app (18 new files, 4 edits; proven to give the tested build). Run its Verify steps."],
+                 ["2", "CTS developer", "Take the integrated app (private repo cts-with-dps), or give COPILOT-PROMPT.md to GitHub Copilot in the office CTS app (20 new files, 4 edits; proven to give the tested build). Run its Verify steps."],
                  ["3", "Deployment", "Set the settings above; start DPS (API and workers) from the DPS repo; start CTS."],
                  ["4", "Test", "Run test/cts_integration_test.py against it: it must end with 0 failed."],
                  ["5", "Later", "The amendment screen (7.4) and the figures review screen (7.5)."]],
