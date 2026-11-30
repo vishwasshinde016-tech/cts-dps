@@ -67,13 +67,21 @@ def test_onboarding_is_one_call_in_and_one_callback_out(client, app, settings, t
     assert cin["match"] == {"status": "NONE", "candidateIds": []}  # CTS matches it, not DPS
 
 
-def test_a_statement_takes_its_currency_and_rate_from_the_one_call(client, app, settings, tmp_path, monkeypatch):
+def test_a_statement_takes_its_loan_currency_from_cts_and_its_rate_from_the_one_call(client, app, settings, tmp_path,
+                                                                                      monkeypatch):
+    from sqlalchemy import text
+
+    with app.state.db.engine.begin() as conn:  # the CP's loan currency is in the CTS table, not in the request
+        conn.execute(text("CREATE TABLE cov_credit_proposal_cache (cp_id VARCHAR(64) PRIMARY KEY, "
+                          "attributes_json VARCHAR(4000))"))
+        conn.execute(text("INSERT INTO cov_credit_proposal_cache VALUES ('CP-1', '{\"facilityAmountUnit\": "
+                          "\"INR_CRORE\"}')"))
     cts = StubSpring()
     worker = worker_with(cts, app, settings, tmp_path, monkeypatch)
     statement = text_pdf(["BALANCE SHEET AS AT 31 MARCH 2026\nAll amounts in USD million\nRevenue 100\nEBITDA 30\n"
                           "Total equity 200\nShort-term borrowings 40\nLong-term borrowings 60"])
     r = send(client, statement, {"purpose": "ASSESSMENT", "documentType": "FINANCIAL_STATEMENT", "cpId": "CP-1",
-                                 "clientReference": "cts-2", "loanCurrency": "INR", "fxRates": {"USD": 83.5}},
+                                 "clientReference": "cts-2", "fxRates": {"USD": 83.5}},
              "e2e-key-0002")
     assert r.status_code == 202, r.text
     assert worker.run_once()

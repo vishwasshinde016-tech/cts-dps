@@ -7,6 +7,7 @@ Everything the office needs to put DPS into the CTS app on the one database `cov
 | The one database script | [`db/cts-db-update.sql`](db/cts-db-update.sql) | The DBA runs it once (its header says how) |
 | Its rollback | [`db/cts-db-rollback.sql`](db/cts-db-rollback.sql) | The DBA, only if the update failed or is abandoned |
 | The DBA's instructions | [`db/README-DBA.md`](db/README-DBA.md) | The DBA: what the script does, each table, rights, checks (its test is `test/test-db-script.sh` here) |
+| The integration guide (PDF) | [`CTS-DPS-INTEGRATION-GUIDE.pdf`](CTS-DPS-INTEGRATION-GUIDE.pdf) | Everyone: how many APIs, every flow with diagrams, errors, database, settings, hand-over |
 | The Copilot prompt | [`COPILOT-PROMPT.md`](COPILOT-PROMPT.md) | A developer gives it to GitHub Copilot in the office CTS app (18 new files, 4 edited) |
 | Database script test | [`test/test-db-script.sh`](test/test-db-script.sh) | CI (office schema) and the DBA on a copy of the database |
 | End-to-end test | [`test/cts_integration_test.py`](test/cts_integration_test.py) | Anyone, against a running test environment |

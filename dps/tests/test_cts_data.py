@@ -1,5 +1,5 @@
-"""One database (29 Nov 2026): what CTS did not send is read, read only, from its own tables in the shared database;
-what the request carries always wins; without the tables the request rules apply as before."""
+"""One database (29 Nov 2026): a CP's approved covenants and loan currency are read, read only, from the CTS tables in
+the shared database (the request does not carry them, 30 Nov 2026); without the tables an amendment is refused."""
 
 from __future__ import annotations
 
@@ -50,20 +50,11 @@ def test_an_amendment_without_base_covenants_reads_the_cps_active_ones(client, a
         ("ac-2", "Negative Pledge", None, "NON_FINANCIAL")]  # the expired one is left out
 
 
-def test_what_the_request_sends_wins_and_a_statement_reads_the_loan_currency(client, app):
+def test_a_statement_reads_the_loan_currency(client, app):
     _cts_tables(app)
-    sent = [{"appliedCovenantId": "x-9", "name": "Sent by CTS", "expression": "ICR >= 2"}]
-    r = upload(client, text_pdf([AMENDMENT]), {"purpose": "AMENDMENT", "cpId": "CP-1", "clientReference": "a-2",
-                                               "baseCovenants": sent}, "cts-data-key-02")
-    assert [c["appliedCovenantId"] for c in _context(app, r.json()["jobId"])["baseCovenants"]] == ["x-9"]
     st = upload(client, text_pdf(["Balance sheet"]), {"purpose": "ASSESSMENT", "documentType": "FINANCIAL_STATEMENT",
                                                        "cpId": "CP-1", "clientReference": "s-1"}, "cts-data-key-03")
     assert _context(app, st.json()["jobId"])["loanCurrency"] == "LKR"
-    sent_ccy = upload(client, text_pdf(["Balance sheet 2"]), {"purpose": "ASSESSMENT", "cpId": "CP-1",
-                                                               "documentType": "FINANCIAL_STATEMENT",
-                                                               "clientReference": "s-2", "loanCurrency": "USD"},
-                      "cts-data-key-04")
-    assert _context(app, sent_ccy.json()["jobId"])["loanCurrency"] == "USD"
 
 
 def test_without_the_cts_tables_the_request_rules_stand(client, app):
