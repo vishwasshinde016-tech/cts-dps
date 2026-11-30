@@ -218,12 +218,8 @@ public class DpsClient {
     public Accepted submit(String idempotencyKey, String actingUser, String fileName, String contentType, byte[] file,
                            String requestJson) {
         MultipartBodyBuilder body = new MultipartBodyBuilder();
-        body.part("file", new ByteArrayResource(file) {
-            @Override
-            public String getFilename() {
-                return fileName;
-            }
-        }).contentType(MediaType.parseMediaType(contentType == null || contentType.isBlank()
+        body.part("file", new ByteArrayResource(file)).filename(fileName)
+                .contentType(MediaType.parseMediaType(contentType == null || contentType.isBlank()
                 ? MediaType.APPLICATION_OCTET_STREAM_VALUE : contentType));
         body.part("request", requestJson).contentType(MediaType.APPLICATION_JSON);
         try {
@@ -247,15 +243,15 @@ public class DpsClient {
 
     /** DPS answered with an error (its status and body). */
     public static class Rejected extends RuntimeException {
-        private final transient HttpStatusCode status;
+        private final int status;
 
         public Rejected(HttpStatusCode status, String body) {
             super("HTTP " + status.value() + " " + body);
-            this.status = status;
+            this.status = status.value();
         }
 
         public HttpStatusCode status() {
-            return status;
+            return HttpStatusCode.valueOf(status);
         }
     }
 }
@@ -633,6 +629,7 @@ Tests the one call against a stub DPS, including the retry when DPS is busy (502
 package com.crisil.covenant.dps;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -684,7 +681,11 @@ class DpsClientTest {
         assertThat(send().jobId()).isEqualTo("job-1");
         dps.verify(1, postRequestedFor(urlEqualTo("/dps/v1/documents"))
                 .withHeader("Idempotency-Key", equalTo("cts-key-1"))
-                .withHeader("X-User", equalTo("rm1")));
+                .withHeader("X-User", equalTo("rm1"))
+                // DPS reads the format from the file name: the part must carry it, with the file's type
+                .withRequestBody(containing("name=\"file\"; filename=\"agreement.pdf\""))
+                .withRequestBody(containing("Content-Type: application/pdf"))
+                .withRequestBody(containing("name=\"request\"")));
     }
 
     @Test
