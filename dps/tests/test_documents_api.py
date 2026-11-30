@@ -96,11 +96,6 @@ def test_an_amendment_without_base_covenants_is_400_and_nothing_is_queued(client
         assert s.query(Job).count() == 0
 
 
-def test_an_amendment_with_base_covenants_is_queued(client):
-    r = post(client, {"purpose": "AMENDMENT", "cpId": "CP-1", "clientReference": "a-1", "baseCovenants": BASE})
-    assert r.status_code == 202, r.text
-
-
 def test_a_statement_for_assessment_is_queued(client):
     req = {"purpose": "ASSESSMENT", "documentType": "FINANCIAL_STATEMENT", "cpId": "CP-1", "clientReference": "s-1",
            "asOfDate": "2026-03-31"}
@@ -111,6 +106,10 @@ def test_a_statement_for_assessment_is_queued(client):
 @pytest.mark.parametrize(("req", "code"), [
     ({"purpose": "ONBOARDING", "cpId": "CP-1"}, "VALIDATION_FAILED"),  # no clientReference
     ({**onboarding(), "callbackUrl": "http://attacker"}, "VALIDATION_FAILED"),  # callbacks are configured, not sent
+    ({**onboarding(), "loanCurrency": "INR"}, "VALIDATION_FAILED"),  # read from the CTS tables, never sent
+    ({**onboarding(), "baseCovenants": BASE}, "VALIDATION_FAILED"),  # read from the CTS tables, never sent
+    ({**onboarding(), "borrowerId": "B-1"}, "VALIDATION_FAILED"),  # removed 30 Nov 2026: DPS did nothing with it
+    ({**onboarding(), "cycleId": "C-1"}, "VALIDATION_FAILED"),  # removed 30 Nov 2026: DPS did nothing with it
     ({**onboarding(), "documentType": "FINANCIAL_STATEMENT"}, "INVALID_INPUT"),
 ])
 def test_a_bad_request_part_is_400(client, req, code):

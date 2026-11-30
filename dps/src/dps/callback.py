@@ -66,6 +66,6 @@ def body_and_headers(events: list[dict], secret: str) -> tuple[bytes, dict[str, 
 
 
 def verify(body: bytes, header: str | None, secret: str) -> bool:
-    """What the receiver does (also the sample in docs/cts-dps/integration-team/one-api)."""
+    """What the receiver does (CTS: DpsSignature in covenant-service)."""
     expected = "sha256=" + hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
     return bool(header) and hmac.compare_digest(expected, header)

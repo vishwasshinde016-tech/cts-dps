@@ -50,13 +50,6 @@
       ],
       "maxLength": 64
     },
-    "borrowerId": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "maxLength": 64
-    },
     "facilityIds": {
       "type": "array",
       "maxItems": 50,
@@ -83,13 +76,6 @@
         "CONSOLIDATED",
         null
       ]
-    },
-    "cycleId": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "maxLength": 64
     },
     "legalEntity": {
       "type": [
@@ -120,14 +106,6 @@
         null
       ]
     },
-    "loanCurrency": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "pattern": "^[A-Z]{3}$",
-      "description": "Statements: the loan's currency (ISO 4217). DPS asks CTS nothing, so CTS sends it; absent: DPS_DEFAULT_CURRENCY."
-    },
     "fxRates": {
       "type": [
         "object",
@@ -149,88 +127,7 @@
         "null"
       ],
       "maxLength": 64,
-      "description": "AMENDMENT: the DPS documentVersionId of the agreement being amended (instead of baseCovenants)."
-    },
-    "baseCovenants": {
-      "type": [
-        "array",
-        "null"
-      ],
-      "maxItems": 500,
-      "description": "AMENDMENT: the approved covenants in CTS that the change is compared with. Required for a waiver; an amendment needs it or amendsVersionId (400 BASE_REQUIRED).",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "appliedCovenantId",
-          "name"
-        ],
-        "properties": {
-          "appliedCovenantId": {
-            "type": "string",
-            "maxLength": 64
-          },
-          "name": {
-            "type": "string",
-            "maxLength": 255
-          },
-          "metric": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 64
-          },
-          "operator": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "enum": [
-              ">=",
-              ">",
-              "<=",
-              "<",
-              "=",
-              null
-            ]
-          },
-          "threshold": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "unit": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 32
-          },
-          "expression": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 2000
-          },
-          "clause": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 32
-          },
-          "category": {
-            "type": "string",
-            "enum": [
-              "FINANCIAL",
-              "NON_FINANCIAL"
-            ]
-          }
-        }
-      }
+      "description": "AMENDMENT: the DPS documentVersionId of the agreement being amended. Not needed: without it DPS reads the CP's approved covenants from the CTS tables (400 BASE_REQUIRED when there are none)."
     },
     "clientReference": {
       "type": "string",
