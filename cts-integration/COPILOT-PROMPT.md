@@ -8,7 +8,7 @@
 You are changing the CTS app (`covenant-service` backend, `frontend`) so it uses DPS, the document processing
 service. Follow these rules exactly:
 
-1. Make **only** the changes below: 18 new files and 29 edits in 4 existing files. Do not change,
+1. Make **only** the changes below: 20 new files and 29 edits in 4 existing files. Do not change,
    reformat, rename or "improve" anything else. Do not add dependencies: everything used is already in the app.
 2. **New file:** create it at the path given, with exactly the content given.
 3. **Edit:** find the text under "Find" in that file. It occurs exactly once. Replace it with the text under
@@ -120,19 +120,21 @@ database URL uses the `dps_app` account the script creates.
 | 7 | `covenant-service/src/main/java/com/crisil/covenant/dps/DpsSignature.java` | new | Checks the X-DPS-Signature header: HMAC-SHA256 of the raw body, compared in constant time. |
 | 8 | `covenant-service/src/main/java/com/crisil/covenant/dps/DpsSubmissionService.java` | new | Checks the upload (purpose, document type, size) and sends it to DPS. |
 | 9 | `covenant-service/src/test/java/com/crisil/covenant/dps/DpsClientTest.java` | new | Tests the one call against a stub DPS, including the retry when DPS is busy (502-504). |
-| 10 | `covenant-service/src/test/java/com/crisil/covenant/dps/DpsSignatureTest.java` | new | Tests the callback signature check. |
-| 11 | `covenant-service/src/test/java/com/crisil/covenant/dps/DpsSubmissionServiceTest.java` | new | Tests the upload checks: purpose, document type, empty and too-large files. |
-| 12 | `frontend/src/api/dps.ts` | new | The frontend calls for the DPS documents API, and the result types. |
-| 13 | `frontend/src/pages/dps/AssessmentDocuments.tsx` | new | The 'Documents read by DPS' box on the assessment page: each document's state, with 'View'. |
-| 14 | `frontend/src/pages/dps/DpsResultView.tsx` | new | Shows what DPS read: covenants, changes, figures, certificate statuses or stock lines, with page and quote. |
-| 15 | `frontend/src/pages/dps/DpsUploadModal.tsx` | new | The upload dialog: choose the file (and for an assessment the document type and period end), send it. |
-| 16 | `frontend/src/pages/dps/libraryMatch.test.ts` | new | Tests for the library match rule. |
-| 17 | `frontend/src/pages/dps/libraryMatch.ts` | new | Finds the library covenant an agreement covenant matches (name, measure, direction); used by onboarding. |
-| 18 | `frontend/src/pages/dps/useDpsDocuments.ts` | new | Loads the CP's DPS documents and asks again while one is being read. |
-| 19 | `covenant-service/src/main/resources/application.yml` | edit | The DPS settings (off by default; secrets from environment variables) and a 50 MB upload limit (Spring's default is 1 MB; it also applies to the existing CTS uploads). |
-| 20 | `frontend/src/pages/monitoring/CpAssessmentPage.tsx` | edit | Assessment page: 'Upload statement', the documents box, and the certificate line under each status. |
-| 21 | `frontend/src/pages/monitoring/attachments.tsx` | edit | 'Upload certificate' also sends the certificate to DPS (it is stored as before). |
-| 22 | `frontend/src/pages/onboarding/CpOnboardingWizard.tsx` | edit | Onboarding: 'Upload agreement'. Agreement covenants in the library get a row with the agreement's value beside the library's (the person picks); the others are listed with 'Add as custom'. |
+| 10 | `covenant-service/src/test/java/com/crisil/covenant/dps/DpsControllersTest.java` | new | Tests the callback's signature answer (202 / 401) and the 3 screen endpoints (upload, list, one, 404). |
+| 11 | `covenant-service/src/test/java/com/crisil/covenant/dps/DpsJobsTest.java` | new | Tests the screens' view of a DPS job: every state, the error text, shadow mode, a broken result. |
+| 12 | `covenant-service/src/test/java/com/crisil/covenant/dps/DpsSignatureTest.java` | new | Tests the callback signature check. |
+| 13 | `covenant-service/src/test/java/com/crisil/covenant/dps/DpsSubmissionServiceTest.java` | new | Tests the upload checks: purpose, document type, empty and too-large files. |
+| 14 | `frontend/src/api/dps.ts` | new | The frontend calls for the DPS documents API, and the result types. |
+| 15 | `frontend/src/pages/dps/AssessmentDocuments.tsx` | new | The 'Documents read by DPS' box on the assessment page: each document's state, with 'View'. |
+| 16 | `frontend/src/pages/dps/DpsResultView.tsx` | new | Shows what DPS read: covenants, changes, figures, certificate statuses or stock lines, with page and quote. |
+| 17 | `frontend/src/pages/dps/DpsUploadModal.tsx` | new | The upload dialog: choose the file (and for an assessment the document type and period end), send it. |
+| 18 | `frontend/src/pages/dps/libraryMatch.test.ts` | new | Tests for the library match rule. |
+| 19 | `frontend/src/pages/dps/libraryMatch.ts` | new | Finds the library covenant an agreement covenant matches (name, measure, direction); used by onboarding. |
+| 20 | `frontend/src/pages/dps/useDpsDocuments.ts` | new | Loads the CP's DPS documents and asks again while one is being read. |
+| 21 | `covenant-service/src/main/resources/application.yml` | edit | The DPS settings (off by default; secrets from environment variables) and a 50 MB upload limit (Spring's default is 1 MB; it also applies to the existing CTS uploads). |
+| 22 | `frontend/src/pages/monitoring/CpAssessmentPage.tsx` | edit | Assessment page: 'Upload statement', the documents box, and the certificate line under each status. |
+| 23 | `frontend/src/pages/monitoring/attachments.tsx` | edit | 'Upload certificate' also sends the certificate to DPS (it is stored as before). |
+| 24 | `frontend/src/pages/onboarding/CpOnboardingWizard.tsx` | edit | Onboarding: 'Upload agreement'. Agreement covenants in the library get a row with the agreement's value beside the library's (the person picks); the others are listed with 'Add as custom'. |
 
 ## New files
 
@@ -216,12 +218,8 @@ public class DpsClient {
     public Accepted submit(String idempotencyKey, String actingUser, String fileName, String contentType, byte[] file,
                            String requestJson) {
         MultipartBodyBuilder body = new MultipartBodyBuilder();
-        body.part("file", new ByteArrayResource(file) {
-            @Override
-            public String getFilename() {
-                return fileName;
-            }
-        }).contentType(MediaType.parseMediaType(contentType == null || contentType.isBlank()
+        body.part("file", new ByteArrayResource(file)).filename(fileName)
+                .contentType(MediaType.parseMediaType(contentType == null || contentType.isBlank()
                 ? MediaType.APPLICATION_OCTET_STREAM_VALUE : contentType));
         body.part("request", requestJson).contentType(MediaType.APPLICATION_JSON);
         try {
@@ -245,15 +243,15 @@ public class DpsClient {
 
     /** DPS answered with an error (its status and body). */
     public static class Rejected extends RuntimeException {
-        private final transient HttpStatusCode status;
+        private final int status;
 
         public Rejected(HttpStatusCode status, String body) {
             super("HTTP " + status.value() + " " + body);
-            this.status = status;
+            this.status = status.value();
         }
 
         public HttpStatusCode status() {
-            return status;
+            return HttpStatusCode.valueOf(status);
         }
     }
 }
@@ -631,6 +629,7 @@ Tests the one call against a stub DPS, including the retry when DPS is busy (502
 package com.crisil.covenant.dps;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -682,7 +681,11 @@ class DpsClientTest {
         assertThat(send().jobId()).isEqualTo("job-1");
         dps.verify(1, postRequestedFor(urlEqualTo("/dps/v1/documents"))
                 .withHeader("Idempotency-Key", equalTo("cts-key-1"))
-                .withHeader("X-User", equalTo("rm1")));
+                .withHeader("X-User", equalTo("rm1"))
+                // DPS reads the format from the file name: the part must carry it, with the file's type
+                .withRequestBody(containing("name=\"file\"; filename=\"agreement.pdf\""))
+                .withRequestBody(containing("Content-Type: application/pdf"))
+                .withRequestBody(containing("name=\"request\"")));
     }
 
     @Test
@@ -716,6 +719,220 @@ class DpsClientTest {
         assertThatThrownBy(this::send).isInstanceOfSatisfying(DpsClient.Rejected.class,
                 e -> assertThat(e.status().value()).isEqualTo(503));
         dps.verify(3, postRequestedFor(urlEqualTo("/dps/v1/documents")));
+    }
+}
+```
+
+### New file: `covenant-service/src/test/java/com/crisil/covenant/dps/DpsControllersTest.java`
+
+Tests the callback's signature answer (202 / 401) and the 3 screen endpoints (upload, list, one, 404).
+
+```java
+package com.crisil.covenant.dps;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.crisil.covenant.exception.ApiException;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Optional;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.multipart.MultipartFile;
+
+/** The callback DPS calls, and the 3 endpoints the CTS screens call. */
+class DpsControllersTest {
+
+    private static final DpsJobs.View VIEW = new DpsJobs.View("job-1", "CP-1", "ASSESSMENT", "FINANCIAL_STATEMENT",
+            "fs.pdf", "sent", "job-1", null, "system", null, null, null);
+
+    @Test
+    void theCallbackIsAcceptedOnlyWithTheRightSignature() throws Exception {
+        DpsProperties props = new DpsProperties();
+        props.setCallbackSecret("s3cret");
+        DpsCallbackController callback = new DpsCallbackController(props);
+        byte[] body = "{\"events\":[]}".getBytes(StandardCharsets.UTF_8);
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec("s3cret".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        String signature = "sha256=" + HexFormat.of().formatHex(mac.doFinal(body));
+
+        assertThat(callback.receive(body, signature).getStatusCode().value()).isEqualTo(202);
+        assertThat(callback.receive(body, null).getStatusCode().value()).isEqualTo(401);
+        assertThat(callback.receive(body, "sha256=" + "0".repeat(64)).getStatusCode().value()).isEqualTo(401);
+    }
+
+    @Test
+    void anUploadIsSentToDpsAndAnswersWithItsView() throws Exception {
+        DpsSubmissionService service = mock(DpsSubmissionService.class);
+        DpsJobs jobs = mock(DpsJobs.class);
+        when(service.send(eq("CP-1"), eq("ASSESSMENT"), isNull(), eq(LocalDate.of(2026, 3, 31)), eq("fs.pdf"),
+                eq("application/pdf"), any(), eq("system"))).thenReturn("job-1");
+        when(jobs.one("CP-1", "job-1")).thenReturn(Optional.of(VIEW));
+        DpsDocumentController controller = new DpsDocumentController(service, jobs);
+
+        MockMultipartFile file = new MockMultipartFile("file", "fs.pdf", "application/pdf", new byte[] {1, 2});
+        // a blank documentType means "DPS finds the type" (sent as null)
+        assertThat(controller.upload("CP-1", file, "ASSESSMENT", "  ", LocalDate.of(2026, 3, 31))).isEqualTo(VIEW);
+        verify(service).send(eq("CP-1"), eq("ASSESSMENT"), isNull(), eq(LocalDate.of(2026, 3, 31)), eq("fs.pdf"),
+                eq("application/pdf"), any(), eq("system"));
+    }
+
+    @Test
+    void aFileWithoutANameIsSentAsUpload() throws Exception {
+        DpsSubmissionService service = mock(DpsSubmissionService.class);
+        DpsJobs jobs = mock(DpsJobs.class);
+        when(service.send(any(), any(), any(), any(), eq("upload"), any(), any(), any())).thenReturn("job-1");
+        when(jobs.one("CP-1", "job-1")).thenReturn(Optional.of(VIEW));
+        MultipartFile file = mock(MultipartFile.class); // a browser that sends no file name
+        when(file.getOriginalFilename()).thenReturn(null);
+        when(file.getContentType()).thenReturn("application/pdf");
+        when(file.getBytes()).thenReturn(new byte[] {1});
+        new DpsDocumentController(service, jobs).upload("CP-1", file, "ASSESSMENT", "FINANCIAL_STATEMENT", null);
+        verify(service).send(eq("CP-1"), eq("ASSESSMENT"), eq("FINANCIAL_STATEMENT"), isNull(), eq("upload"),
+                eq("application/pdf"), any(), eq("system"));
+    }
+
+    @Test
+    void theListAndOneDocumentComeFromDpsJobs() {
+        DpsJobs jobs = mock(DpsJobs.class);
+        when(jobs.forCp("CP-1")).thenReturn(List.of(VIEW));
+        when(jobs.one("CP-1", "job-1")).thenReturn(Optional.of(VIEW));
+        when(jobs.one("CP-1", "other")).thenReturn(Optional.empty());
+        DpsDocumentController controller = new DpsDocumentController(mock(DpsSubmissionService.class), jobs);
+
+        assertThat(controller.list("CP-1")).containsExactly(VIEW);
+        assertThat(controller.one("CP-1", "job-1")).isEqualTo(VIEW);
+        assertThatThrownBy(() -> controller.one("CP-1", "other"))
+                .isInstanceOf(ApiException.class)
+                .satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+}
+```
+
+### New file: `covenant-service/src/test/java/com/crisil/covenant/dps/DpsJobsTest.java`
+
+Tests the screens' view of a DPS job: every state, the error text, shadow mode, a broken result.
+
+```java
+package com.crisil.covenant.dps;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+
+/** CTS's view of a DPS job (read from DPS's tables): the state the screen shows, the error text, the result. */
+class DpsJobsTest {
+
+    private static final String RESULT = "{\"schema\":\"dps.app-result/1.0\",\"status\":\"DONE\"}";
+
+    private static ResultSet row(String jobType, String status, String rollout, String code, String error,
+                                 String result) throws SQLException {
+        ResultSet rs = mock(ResultSet.class);
+        when(rs.getString("id")).thenReturn("job-1");
+        when(rs.getString("cp_id")).thenReturn("CP-1");
+        when(rs.getString("job_type")).thenReturn(jobType);
+        when(rs.getString("status")).thenReturn(status);
+        when(rs.getString("rollout")).thenReturn(rollout);
+        when(rs.getString("error_code")).thenReturn(code);
+        when(rs.getString("error")).thenReturn(error);
+        when(rs.getString("requested_by")).thenReturn("rm.sharma");
+        when(rs.getString("file_name")).thenReturn("fs.pdf");
+        when(rs.getString("result")).thenReturn(result);
+        when(rs.getTimestamp("created_at")).thenReturn(Timestamp.from(Instant.parse("2026-11-30T10:00:00Z")));
+        when(rs.getTimestamp("updated_at")).thenReturn(null);
+        return rs;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static DpsJobs.View view(ResultSet rs) {
+        NamedParameterJdbcTemplate jdbc = mock(NamedParameterJdbcTemplate.class);
+        when(jdbc.query(anyString(), anyMap(), any(RowMapper.class)))
+                .thenAnswer(inv -> List.of(((RowMapper<DpsJobs.View>) inv.getArgument(2)).mapRow(rs, 0)));
+        return new DpsJobs(jdbc, new ObjectMapper()).forCp("CP-1").get(0);
+    }
+
+    @Test
+    void aReadDocumentIsDoneWithItsResult() throws SQLException {
+        DpsJobs.View v = view(row("EXTRACT_STATEMENT", "DONE", "NORMAL", null, null, RESULT));
+        assertThat(v.state()).isEqualTo("done");
+        assertThat(v.purpose()).isEqualTo("ASSESSMENT");
+        assertThat(v.documentType()).isEqualTo("FINANCIAL_STATEMENT");
+        assertThat(v.error()).isNull();
+        assertThat(v.result().get("status").asText()).isEqualTo("DONE");
+        assertThat(v.uploadedAt()).isEqualTo(Instant.parse("2026-11-30T10:00:00Z"));
+        assertThat(v.updatedAt()).isNull();
+    }
+
+    @Test
+    void aResultForAPersonIsNeedsReviewWithoutAnError() throws SQLException {
+        DpsJobs.View v = view(row("ONBOARD", "NEEDS_REVIEW", "NORMAL", "MAPPING_REVIEW", null, RESULT));
+        assertThat(v.state()).isEqualTo("needs_review");
+        assertThat(v.purpose()).isEqualTo("ONBOARDING");
+        assertThat(v.documentType()).isNull(); // DPS was asked to find the type
+        assertThat(v.error()).isNull(); // a review code is not an error
+        assertThat(v.result()).isNotNull();
+    }
+
+    @Test
+    void aJobStillBeingReadIsSentWithNoResult() throws SQLException {
+        for (String status : List.of("QUEUED", "RUNNING", "RETRY_WAIT")) {
+            DpsJobs.View v = view(row("EXTRACT_AGREEMENT", status, "NORMAL", null, null, null));
+            assertThat(v.state()).isEqualTo("sent");
+            assertThat(v.result()).isNull();
+        }
+    }
+
+    @Test
+    void aFailedJobSaysWhyNeverNull() throws SQLException {
+        assertThat(view(row("EXTRACT_CERTIFICATE", "FAILED", "NORMAL", "ENCRYPTED", "Needs a password", null)).error())
+                .isEqualTo("ENCRYPTED: Needs a password");
+        assertThat(view(row("EXTRACT_CERTIFICATE", "DEAD", "NORMAL", "PARSER_CRASH", null, null)).error())
+                .isEqualTo("PARSER_CRASH");
+        assertThat(view(row("EXTRACT_CERTIFICATE", "CANCELLED", "NORMAL", null, "Cancelled", null)).error())
+                .isEqualTo("Cancelled");
+        assertThat(view(row("EXTRACT_CERTIFICATE", "FAILED", "NORMAL", null, null, null)).error()).isNull();
+    }
+
+    @Test
+    void aShadowJobShowsNoResultAndSaysWhy() throws SQLException {
+        DpsJobs.View done = view(row("EXTRACT_STATEMENT", "DONE", "SHADOW", null, null, RESULT));
+        assertThat(done.state()).isEqualTo("failed");
+        assertThat(done.result()).isNull();
+        assertThat(done.error()).contains("shadow mode");
+        assertThat(view(row("EXTRACT_STATEMENT", "NEEDS_REVIEW", "SHADOW", null, "kept", RESULT)).error())
+                .isEqualTo("kept");
+    }
+
+    @Test
+    void anUnknownJobTypeIsAnAssessmentAndABrokenResultIsLeftOut() throws SQLException {
+        DpsJobs.View v = view(row("SOMETHING_NEW", "DONE", "NORMAL", null, null, "{not json"));
+        assertThat(v.purpose()).isEqualTo("ASSESSMENT");
+        assertThat(v.result()).isNull();
     }
 }
 ```

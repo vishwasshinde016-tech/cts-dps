@@ -53,6 +53,10 @@ EXPLAIN = {
         "Tests the upload checks: purpose, document type, empty and too-large files.",
     "covenant-service/src/test/java/com/crisil/covenant/dps/DpsSignatureTest.java":
         "Tests the callback signature check.",
+    "covenant-service/src/test/java/com/crisil/covenant/dps/DpsJobsTest.java":
+        "Tests the screens' view of a DPS job: every state, the error text, shadow mode, a broken result.",
+    "covenant-service/src/test/java/com/crisil/covenant/dps/DpsControllersTest.java":
+        "Tests the callback's signature answer (202 / 401) and the 3 screen endpoints (upload, list, one, 404).",
     "frontend/src/api/dps.ts": "The frontend calls for the DPS documents API, and the result types.",
     "frontend/src/pages/dps/DpsUploadModal.tsx":
         "The upload dialog: choose the file (and for an assessment the document type and period end), send it.",
