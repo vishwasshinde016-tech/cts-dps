@@ -1,49 +1,46 @@
-"""Build CTS-DPS-INTEGRATION-GUIDE.pdf: how many APIs, and how each flow works in the CTS app (30 Nov 2026).
+"""Build CTS-DPS-INTEGRATION-GUIDE.pdf for the CTS developer: the one DPS API, its answer, every field, and which
+call each CTS screen makes (30 Nov 2026).
 
     python integration_guide.py            # writes ../CTS-DPS-INTEGRATION-GUIDE.pdf
 
-Every fact in it comes from the code: dps/src/dps/api/one_api.py (routes), callback.py (the callback), app_view.py
-(the result), the CTS classes in covenant-service .../dps/ and the screens in frontend/src/pages/dps/.
+Every field comes from the code: dps/src/dps/api/one_api.py (request, routes), api/jobs.py (answer), feed.py and
+callback.py (the callback), app_view.py (the result), errors.py (the error body), and in the CTS app
+covenant-service .../dps/ (DpsDocumentController, DpsJobs) and frontend/src/pages/dps/.
 """
 # ruff: noqa: E501  (the guide's sentences and table rows are one line each)
 
 from __future__ import annotations
 
+import math
 import pathlib
 
 from reportlab.graphics.shapes import Drawing, Line, Polygon, Rect, String
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import (
-    KeepTogether,
-    PageBreak,
-    Paragraph,
-    SimpleDocTemplate,
-    Spacer,
-    Table,
-    TableStyle,
-)
+from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "CTS-DPS-INTEGRATION-GUIDE.pdf"
 NAVY, BLUE, TEAL, GREY, LIGHT = (colors.HexColor(c) for c in ("#1F3A5F", "#2F6FB2", "#2E8B7A", "#5B6770", "#EEF3F8"))
-AMBER = colors.HexColor("#B7791F")
+AMBER, GREEN_BG, AMBER_BG = colors.HexColor("#B7791F"), colors.HexColor("#E8F5F1"), colors.HexColor("#FFF6E5")
 W = A4[0] - 36 * mm
 
 ss = getSampleStyleSheet()
-H1 = ParagraphStyle("H1", parent=ss["Heading1"], textColor=NAVY, fontSize=17, spaceBefore=4, spaceAfter=8)
-H2 = ParagraphStyle("H2", parent=ss["Heading2"], textColor=BLUE, fontSize=13, spaceBefore=10, spaceAfter=5)
-H3 = ParagraphStyle("H3", parent=ss["Heading3"], textColor=NAVY, fontSize=11, spaceBefore=8, spaceAfter=3)
-BODY = ParagraphStyle("B", parent=ss["BodyText"], fontSize=9.5, leading=13, alignment=TA_LEFT, spaceAfter=4)
+H1 = ParagraphStyle("H1", parent=ss["Heading1"], textColor=NAVY, fontSize=17, spaceBefore=2, spaceAfter=8)
+H2 = ParagraphStyle("H2", parent=ss["Heading2"], textColor=BLUE, fontSize=12.5, spaceBefore=9, spaceAfter=5)
+H3 = ParagraphStyle("H3", parent=ss["Heading3"], textColor=NAVY, fontSize=10.5, spaceBefore=7, spaceAfter=3)
+BODY = ParagraphStyle("B", parent=ss["BodyText"], fontSize=9.5, leading=13, spaceAfter=4)
 SMALL = ParagraphStyle("S", parent=BODY, fontSize=8.3, leading=10.5)
-CELL = ParagraphStyle("C", parent=BODY, fontSize=8.3, leading=10.4, spaceAfter=0)
+CELL = ParagraphStyle("C", parent=BODY, fontSize=8.1, leading=10.1, spaceAfter=0)
 CELLB = ParagraphStyle("CB", parent=CELL, fontName="Helvetica-Bold")
-CODE = ParagraphStyle("K", parent=BODY, fontName="Courier", fontSize=8, leading=10, backColor=LIGHT,
-                      borderPadding=4, spaceBefore=2, spaceAfter=6)
-NOTE = ParagraphStyle("N", parent=BODY, backColor=colors.HexColor("#FFF6E5"), borderColor=AMBER, borderWidth=0.6,
-                      borderPadding=5, spaceBefore=4, spaceAfter=8)
+CODE = ParagraphStyle("K", parent=BODY, fontName="Courier", fontSize=7.6, leading=9.4, backColor=LIGHT,
+                      borderPadding=5, spaceBefore=3, spaceAfter=8)
+NOTE = ParagraphStyle("N", parent=BODY, backColor=AMBER_BG, borderColor=AMBER, borderWidth=0.6, borderPadding=6,
+                      spaceBefore=5, spaceAfter=9)
+KEY = ParagraphStyle("Y", parent=BODY, fontSize=10.5, leading=14.5, backColor=GREEN_BG, borderColor=TEAL,
+                     borderWidth=0.8, borderPadding=8, spaceBefore=4, spaceAfter=10)
 
 
 def p(text: str, style=BODY) -> Paragraph:
@@ -56,346 +53,504 @@ def code(text: str) -> Paragraph:
 
 
 def table(rows: list[list[str]], widths: list[float], head: bool = True) -> Table:
-    data = [[Paragraph(c, CELLB if head and i == 0 else CELL) for c in r] for i, r in enumerate(rows)]
+    data = []
+    for i, r in enumerate(rows):
+        if head and i == 0:
+            data.append([Paragraph(f'<font color="white">{c}</font>', CELLB) for c in r])
+        else:
+            data.append([Paragraph(c, CELL) for c in r])
     t = Table(data, colWidths=[w * W for w in widths], repeatRows=1 if head else 0)
-    style = [("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#C5CED6")),
-             ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 3),
-             ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]
+    style = [("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#C5CED6")), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+             ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+             ("ROWBACKGROUNDS", (0, 1 if head else 0), (-1, -1), [colors.white, LIGHT])]
     if head:
-        style += [("BACKGROUND", (0, 0), (-1, 0), NAVY), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white)]
-        data[0] = [Paragraph(f'<font color="white">{c}</font>', CELLB) for c in rows[0]]
-        t = Table(data, colWidths=[w * W for w in widths], repeatRows=1)
-    style += [("ROWBACKGROUNDS", (0, 1 if head else 0), (-1, -1), [colors.white, LIGHT])]
+        style.append(("BACKGROUND", (0, 0), (-1, 0), NAVY))
     t.setStyle(TableStyle(style))
     return t
 
 
+def fields(rows: list[list[str]]) -> Table:
+    """A field table: name, type, required, meaning."""
+    return table([["Field", "Type", "Required", "Meaning"], *rows], [0.24, 0.13, 0.14, 0.49])
+
+
 # ---------- diagrams ----------
 
-def _box(d: Drawing, x, y, w, h, title, sub="", fill=BLUE):
-    d.add(Rect(x, y, w, h, rx=5, ry=5, fillColor=fill, strokeColor=fill))
-    d.add(String(x + w / 2, y + h - 13, title, fontName="Helvetica-Bold", fontSize=8.5, fillColor=colors.white,
-                 textAnchor="middle"))
-    for i, line in enumerate(sub.split("\n") if sub else []):
-        d.add(String(x + w / 2, y + h - 25 - i * 10, line, fontName="Helvetica", fontSize=7, fillColor=colors.white,
-                     textAnchor="middle"))
-
-
-def _arrow(d: Drawing, x1, y1, x2, y2, label="", color=GREY, dy=4, size=7.0):
-    d.add(Line(x1, y1, x2, y2, strokeColor=color, strokeWidth=1.2))
-    import math
-
+def _arrow(d: Drawing, x1, y1, x2, y2, color=GREY, dashed=False):
+    d.add(Line(x1, y1, x2, y2, strokeColor=color, strokeWidth=1.3, strokeDashArray=[3, 2] if dashed else None))
     a = math.atan2(y2 - y1, x2 - x1)
     h = 6
     d.add(Polygon([x2, y2, x2 - h * math.cos(a - 0.4), y2 - h * math.sin(a - 0.4),
                    x2 - h * math.cos(a + 0.4), y2 - h * math.sin(a + 0.4)], fillColor=color, strokeColor=color))
-    if label:
-        d.add(String((x1 + x2) / 2, (y1 + y2) / 2 + dy, label, fontName="Helvetica", fontSize=size,
-                     fillColor=color, textAnchor="middle"))
 
 
-def system_diagram() -> Drawing:
-    d = Drawing(W, 250)
-    _box(d, 0, 175, 95, 50, "CTS screens", "browser (React)", NAVY)
-    _box(d, 125, 175, 95, 50, "API gateway", ":9315, user login", NAVY)
-    _box(d, 250, 175, 110, 50, "covenant-service", ":9310\nDps* classes", NAVY)
-    _box(d, 395, 175, 115, 50, "DPS API", ":9400\nPOST /dps/v1/documents", TEAL)
-    _box(d, 395, 85, 115, 55, "DPS workers", "queue dps_job\nrules first, AI if unsure", TEAL)
-    _box(d, 285, 85, 95, 55, "Azure OpenAI", "the bank's model\n(if rules unsure)", GREY)
-    _box(d, 125, 5, 385, 45, "MySQL cov_monitoring (one database)", "39 CTS tables + 7 dps_* tables", AMBER)
-    _arrow(d, 95, 205, 125, 205, "upload")
-    _arrow(d, 220, 205, 250, 205, "")
-    _arrow(d, 360, 212, 395, 212, "1 call", NAVY)
-    _arrow(d, 395, 190, 360, 190, "callback", TEAL, dy=-11)
-    _arrow(d, 452, 175, 452, 140, "")
-    _arrow(d, 395, 112, 380, 112, "")
-    _arrow(d, 452, 85, 452, 50, "")
-    _arrow(d, 262, 175, 262, 50, "", NAVY)
-    d.add(String(258, 120, "reads results", fontName="Helvetica", fontSize=7, fillColor=NAVY, textAnchor="end"))
-    for y, name, color in ((121, "CTS", NAVY), (105, "DPS", TEAL)):
-        d.add(Rect(0, y, 9, 9, fillColor=color, strokeColor=color))
-        d.add(String(13, y + 1, name, fontName="Helvetica", fontSize=7.5, fillColor=GREY))
-    d.add(String(458, 64, "writes", fontName="Helvetica", fontSize=7, fillColor=TEAL))
+def sequence(lanes: list[tuple[str, colors.Color]], messages: list[tuple]) -> Drawing:
+    """Lanes side by side; each message (from, to, label, kind) is one numbered arrow, top to bottom.
+    kind: "call" (solid), "answer" (dashed), "the-one-api" (bold teal), "self" (a step inside one lane)."""
+    row = 25
+    top = 30
+    height = top + row * len(messages) + 12
+    d = Drawing(W, height)
+    step = W / len(lanes)
+    xs = [step * i + step / 2 for i in range(len(lanes))]
+    for (name, color), x in zip(lanes, xs, strict=True):
+        d.add(Rect(x - step / 2 + 6, height - 24, step - 12, 22, rx=4, ry=4, fillColor=color, strokeColor=color))
+        d.add(String(x, height - 16, name, fontName="Helvetica-Bold", fontSize=8.5, fillColor=colors.white,
+                     textAnchor="middle"))
+        d.add(Line(x, height - 24, x, 4, strokeColor=colors.HexColor("#B8C2CC"), strokeWidth=0.8,
+                   strokeDashArray=[2, 2]))
+    for n, (a, b, label, kind) in enumerate(messages, 1):
+        y = height - top - row * n + 8
+        tag = f"{n}  {label}"
+        if kind == "self":
+            width = stringWidth(tag, "Helvetica", 7.2) + 12
+            d.add(Rect(xs[a] - width / 2, y - 6, width, 15, rx=3, ry=3, fillColor=LIGHT,
+                       strokeColor=colors.HexColor("#B8C2CC")))
+            d.add(String(xs[a], y - 1, tag, fontName="Helvetica", fontSize=7.2, fillColor=NAVY, textAnchor="middle"))
+            continue
+        color = TEAL if kind == "the-one-api" else GREY
+        _arrow(d, xs[a], y, xs[b], y, color, dashed=kind == "answer")
+        font = "Helvetica-Bold" if kind == "the-one-api" else "Helvetica"
+        mid, width = (xs[a] + xs[b]) / 2, stringWidth(tag, font, 7.4)
+        d.add(Rect(mid - width / 2 - 2, y + 2.5, width + 4, 9, fillColor=colors.white, strokeColor=None))
+        d.add(String(mid, y + 4, tag, fontName=font, fontSize=7.4, fillColor=TEAL if kind == "the-one-api" else NAVY,
+                     textAnchor="middle"))
     return d
 
 
-def flow_diagram(steps: list[tuple[str, str, colors.Color]]) -> Drawing:
-    n = len(steps)
-    gap = 10
-    bw = (W - gap * (n - 1)) / n
-    d = Drawing(W, 70)
-    for i, (title, sub, color) in enumerate(steps):
-        x = i * (bw + gap)
-        _box(d, x, 5, bw, 60, title, sub, color)
-        if i:
-            _arrow(d, x - gap, 35, x, 35)
+def why_diagram() -> Drawing:
+    """Browser -> CTS backend -> DPS; the browser never talks to DPS."""
+    d = Drawing(W, 120)
+    boxes = [(0, "CTS screen", "browser", NAVY), (180, "covenant-service", "CTS's own backend\n(already in CTS)", NAVY),
+             (360, "DPS", "the ONE API", TEAL)]
+    for x, t, s, c in boxes:
+        d.add(Rect(x, 40, 150, 60, rx=6, ry=6, fillColor=c, strokeColor=c))
+        d.add(String(x + 75, 82, t, fontName="Helvetica-Bold", fontSize=10, fillColor=colors.white,
+                     textAnchor="middle"))
+        for i, line in enumerate(s.split("\n")):
+            d.add(String(x + 75, 68 - i * 11, line, fontName="Helvetica", fontSize=7.8, fillColor=colors.white,
+                         textAnchor="middle"))
+    _arrow(d, 150, 78, 180, 78, NAVY)
+    d.add(String(165, 104, "CTS endpoints", fontName="Helvetica", fontSize=7, fillColor=NAVY, textAnchor="middle"))
+    _arrow(d, 330, 82, 360, 82, TEAL)
+    _arrow(d, 360, 62, 330, 62, TEAL, dashed=True)
+    d.add(String(345, 104, "1 API + answer", fontName="Helvetica-Bold", fontSize=7, fillColor=TEAL,
+                 textAnchor="middle"))
+    d.add(Line(75, 30, 75, 18, strokeColor=AMBER, strokeWidth=1))
+    d.add(Line(75, 18, 435, 18, strokeColor=AMBER, strokeWidth=1, strokeDashArray=[3, 2]))
+    d.add(Line(435, 18, 435, 30, strokeColor=AMBER, strokeWidth=1))
+    d.add(String(255, 6, "never directly: the browser has no DPS token, and DPS is on the internal network",
+                 fontName="Helvetica-Oblique", fontSize=7.5, fillColor=AMBER, textAnchor="middle"))
     return d
 
 
-# ---------- content ----------
+LANES = [("CTS screen", NAVY), ("covenant-service (CTS)", NAVY), ("DPS", TEAL)]
+
+
+# ---------- the guide ----------
 
 def build() -> None:
     s: list = []
-    s += [Spacer(1, 30 * mm), p("CTS + DPS", ParagraphStyle("T0", parent=H1, fontSize=30, leading=34)),
-          p("Integration guide: the APIs and every flow", ParagraphStyle("T1", parent=H1, fontSize=18,
-                                                                         textColor=BLUE)),
-          Spacer(1, 8 * mm),
-          p("For the CTS developer, the DBA and the reviewer. How DPS (the document processing service) is integrated "
-            "into the CTS app, how many APIs there are, and how each document flow works from the screen to the "
-            "database."),
+
+    # cover
+    s += [Spacer(1, 28 * mm), p("CTS + DPS", ParagraphStyle("T0", parent=H1, fontSize=30, leading=34)),
+          p("Integration guide for the CTS developer", ParagraphStyle("T1", parent=H1, fontSize=18, textColor=BLUE)),
           Spacer(1, 6 * mm),
+          p("<b>DPS has ONE API.</b> CTS calls it with a document; DPS reads the document and sends the answer back "
+            "to CTS once. This guide shows that API with every field of its request and its response, the answer "
+            "DPS sends back, and exactly which call each CTS screen makes.", KEY),
           table([["", ""],
-                 ["DPS (public repo)", "github.com/vishwasshinde016-tech/cts-dps (main). Folder <b>cts-integration/</b>: "
-                                       "this guide, COPILOT-PROMPT.md, db/ (DBA script, rollback, README-DBA.md), test/"],
-                 ["CTS with DPS (private repo)", "github.com/vishwasshinde016-tech/cts-with-dps (main): the office "
-                                                 "CTS build with DPS integrated and tested, DPS copy in dps/"],
-                 ["Tested", "30 Nov 2026: end to end through the CTS API on MySQL 8.4 (office data): 205 passed, 0 "
-                            "failed, 2 skipped. DPS suites on SQLite and MySQL in CI: all passed."]],
+                 ["DPS (public repo)", "github.com/vishwasshinde016-tech/cts-dps, folder <b>cts-integration/</b>: this "
+                                       "guide, COPILOT-PROMPT.md (the CTS code changes), db/ (the DBA script), test/"],
+                 ["CTS with DPS (private repo)", "github.com/vishwasshinde016-tech/cts-with-dps: the office CTS build with "
+                                                 "DPS integrated and tested (all code shown in this guide is in it)"],
+                 ["Tested", "30 Nov 2026, through CTS's own API on MySQL 8.4 with office data: 205 passed, 0 failed, 2 "
+                            "skipped. DPS test suites on SQLite and MySQL in CI: all passed."]],
                 [0.27, 0.73], head=False),
+          Spacer(1, 6 * mm),
+          table([["Section", "What it answers"],
+                 ["1  The integration in one page", "Why one API, and why the screens use CTS endpoints"],
+                 ["2  The one API: request", "Every header and every field CTS sends"],
+                 ["3  The one API: response", "What DPS answers at once, and the errors"],
+                 ["4  The answer back (callback)", "What DPS sends to CTS when the document is read, every field"],
+                 ["5  The result", "What DPS read: covenants, figures, certificate statuses, ... every field"],
+                 ["6  The CTS endpoints the screens use", "Request and response of each, every field"],
+                 ["7  Screen by screen", "Which button makes which call, and what the screen shows"],
+                 ["8  Database, settings, hand-over", "What the DBA runs, what to configure, who does what"]],
+                [0.4, 0.6]),
           PageBreak()]
 
-    # 1 how many APIs
-    s += [p("1. How many APIs", H1),
-          p("<b>Between CTS and DPS there are 2 APIs: one call in and one callback out.</b> DPS asks CTS nothing else; "
-            "what DPS needs from CTS (a CP's approved covenants, its loan currency) it reads from the shared "
-            "database, read-only. Inside CTS, the screens use 3 endpoints of covenant-service."),
-          table([["#", "API", "Who calls whom", "What for"],
-                 ["1", "<b>POST /dps/v1/documents</b>", "covenant-service -> DPS", "The one call: a file and what it is for. DPS answers 202 with a jobId at once."],
-                 ["2", "<b>POST /api/v1/dps/callbacks</b>", "DPS -> covenant-service", "The one callback: the document is finished (done, needs review or failed). Signed with X-DPS-Signature; CTS answers 202."],
-                 ["3", "POST /api/v1/credit-proposals/{cpId}/dps-documents", "screen -> covenant-service", "Upload a document for a CP (multipart). CTS checks it and makes call 1."],
-                 ["4", "GET /api/v1/credit-proposals/{cpId}/dps-documents", "screen -> covenant-service", "The CP's DPS documents, newest first, with state and result."],
-                 ["5", "GET /api/v1/credit-proposals/{cpId}/dps-documents/{jobId}", "screen -> covenant-service", "One document (the screen asks every few seconds while it is being read)."]],
-                [0.04, 0.36, 0.2, 0.4]),
-          Spacer(1, 4),
-          p("So: <b>2 integration APIs</b> (1 and 2) and <b>3 CTS screen APIs</b> (3 to 5). Nothing else is needed "
-            "for the flows in this guide."),
-          p("<b>DPS has more endpoints, for support and operations only</b> (not called by CTS today): job status and "
-            "result (<i>GET /dps/v1/jobs/{id}</i>, <i>/result</i>), retry and cancel, the review that a person does "
-            "on a result (<i>GET/POST /dps/v1/jobs/{id}/review</i>, <i>POST /close</i>), page images, queue and quality "
-            "reports, health (<i>/health</i>, <i>/health/ready</i>). <i>POST /dps/v1/jobs/{id}/review</i> is the one "
-            "the CTS developer adds when the assessment review screen is built: it is how a person's approval stores "
-            "the statement's figures in cov_staging_value (see 4.4).", NOTE),
-          p("The whole picture", H2), system_diagram(),
-          p("covenant-service calls DPS directly (not through the gateway), and DPS calls covenant-service directly "
-            "for the callback. Both use the one database cov_monitoring: DPS as the login <i>dps_app</i>, CTS with "
-            "its own login.", SMALL),
+    # 1
+    s += [p("1. The integration in one page", H1),
+          p("<b>There is ONE DPS API: <font face='Courier'>POST /dps/v1/documents</font>.</b> CTS calls it with "
+            "the file and what it is for. DPS answers at once with a job id, reads the document, and when it is "
+            "finished sends its answer back to CTS <b>once</b> (<font face='Courier'>POST /api/v1/dps/callbacks</font> "
+            "on CTS). The callback is not a second API to call: it is DPS's answer to the one call. DPS asks CTS "
+            "nothing else.", KEY),
+          p("Why the screens do not call DPS directly", H2),
+          why_diagram(),
+          p("The browser never calls DPS. The DPS token and the callback secret must stay on the server, DPS runs "
+            "on the internal network, and CTS must check the user and the CP first, like for every other CTS screen. "
+            "So each screen calls <b>its own backend</b> (covenant-service), and covenant-service makes the one DPS "
+            "call. For this the CTS backend has <b>3 endpoints</b>: they are part of CTS, not DPS APIs, and they are "
+            "already written (in the private repo cts-with-dps, and in COPILOT-PROMPT.md)."),
+          table([["", "Name", "Who calls it", "Count"],
+                 ["DPS", "<b>POST /dps/v1/documents</b>: THE one API", "covenant-service", "<b>1</b>"],
+                 ["DPS -> CTS", "POST /api/v1/dps/callbacks: DPS's answer to it, sent once", "DPS", "(the answer)"],
+                 ["CTS", "POST .../credit-proposals/{cpId}/dps-documents: upload", "the screen", "3 CTS endpoints, "
+                  "used by the screens"],
+                 ["CTS", "GET .../credit-proposals/{cpId}/dps-documents: list", "the screen", ""],
+                 ["CTS", "GET .../credit-proposals/{cpId}/dps-documents/{jobId}: one", "the screen", ""]],
+                [0.12, 0.5, 0.16, 0.22]),
+          p("The whole conversation, in order", H2),
+          p("Step 9 reads the result from DPS's tables in the one database (dps_job, dps_run): CTS keeps no copy. "
+            "Steps 8-9 repeat every few seconds while the state is <i>sent</i>.", SMALL),
+          sequence(LANES, [
+              (0, 1, "upload: POST .../dps-documents (file, purpose, type)", "call"),
+              (1, 2, "THE ONE API: POST /dps/v1/documents", "the-one-api"),
+              (2, 1, "202 { jobId, status: QUEUED }", "answer"),
+              (1, 0, "202 { id, state: sent }", "answer"),
+              (2, 2, "DPS reads the file", "self"),
+              (2, 1, "callback: POST /api/v1/dps/callbacks (signed, with the result)", "the-one-api"),
+              (1, 2, "202", "answer"),
+              (0, 1, "GET .../dps-documents/{jobId} (every few seconds)", "call"),
+              (1, 0, "200 { state: needs_review, result: {...} }", "answer")]),
           PageBreak()]
 
-    # 2 API 1
-    s += [p("2. API 1: the one call (CTS -> DPS)", H1),
-          code("POST {DPS_BASE_URL}/dps/v1/documents        multipart/form-data\n"
-               "Authorization: Bearer <DPS_TOKEN>\nIdempotency-Key: cts-<uuid>     (the same key on a retry)\n"
-               "X-User: <the person who uploaded>\n\n"
-               "part file    = the document (PDF, DOCX, XLSX, XLS, CSV, PNG, JPEG; 50 MB at most)\n"
-               "part request = {\"purpose\": \"ASSESSMENT\", \"documentType\": \"FINANCIAL_STATEMENT\",\n"
-               "                \"cpId\": \"CP-1001\", \"clientReference\": \"cts-<uuid>\", \"asOfDate\": \"2026-03-31\"}"),
-          p("Answer", H3),
-          code("202 {\"jobId\": \"...\", \"documentVersionId\": \"sha256-...\", \"status\": \"QUEUED\",\n"
-               "     \"duplicate\": false, \"clientReference\": \"cts-...\", \"links\": {...}}\n"
-               "200 the same, \"duplicate\": true   (the same file for the same CP was already read: no second reading)"),
-          p("What DPS does with purpose and documentType", H3),
-          table([["purpose", "documentType", "DPS job", "Result holds"],
-                 ["ONBOARDING", "LOAN_AGREEMENT", "EXTRACT_AGREEMENT", "covenants"],
-                 ["ONBOARDING", "SANCTION_LETTER", "EXTRACT_SANCTION", "covenants"],
-                 ["ONBOARDING", "(none)", "ONBOARD: DPS finds the type", "covenants"],
-                 ["AMENDMENT", "AMENDMENT", "EXTRACT_AMENDMENT", "amendmentChanges"],
-                 ["AMENDMENT", "WAIVER_CONSENT", "EXTRACT_WAIVER", "amendmentChanges"],
-                 ["AMENDMENT", "(none)", "EXTRACT_AMENDMENT; a waiver is found and read as one", "amendmentChanges"],
-                 ["ASSESSMENT", "FINANCIAL_STATEMENT", "EXTRACT_STATEMENT", "figures"],
-                 ["ASSESSMENT", "COMPLIANCE_CERTIFICATE", "EXTRACT_CERTIFICATE", "certificateStatuses"],
-                 ["ASSESSMENT", "STOCK_STATEMENT", "EXTRACT_STOCK_STATEMENT", "stockStatement, figures"],
-                 ["ASSESSMENT", "(none)", "AUTO: DPS finds the type", "whatever the type gives"]],
-                [0.17, 0.3, 0.33, 0.2]),
-          Spacer(1, 4),
-          p("Any other pair is refused (400 INVALID_INPUT). A type the person chose is still checked: if the document "
-            "reads as another type, the result carries a TYPE_MISMATCH warning and waits for a person (it is never "
-            "silently read with the wrong reader's answer accepted)."),
-          p("Errors", H3),
-          table([["HTTP", "code", "When"],
-                 ["400", "VALIDATION_FAILED / INVALID_INPUT", "the request part is not valid, or the type does not fit the purpose"],
-                 ["400", "BASE_REQUIRED", "an amendment for a CP with no approved covenants in CTS"],
-                 ["400 / 413", "EMPTY_FILE / FILE_TOO_LARGE", "empty file, or over 50 MB"],
-                 ["400 / 422", "UNSUPPORTED_FORMAT / FILE_REFUSED", "not a supported format; content not of its type, macros"],
-                 ["401", "", "wrong token, or a caller outside DPS_SERVICE_ALLOWED_NETWORKS"],
-                 ["409", "IDEMPOTENCY_KEY_REUSED", "the same key with a different request"],
-                 ["429", "USER_QUEUE_FULL / QUEUE_FULL", "too many documents waiting (Retry-After)"],
-                 ["502-504", "", "DPS busy: CTS's DpsClient sends the same request again, twice at most"]],
-                [0.12, 0.33, 0.55]),
-          p("In CTS, any refusal from DPS reaches the screen as DPS_REFUSED with DPS's status; CTS's own checks give "
-            "INVALID_PURPOSE, INVALID_DOCUMENT_TYPE, EMPTY_FILE (400) and FILE_TOO_LARGE (413).", SMALL),
+    # 2 request
+    s += [p("2. The one API: request", H1),
+          code("POST {DPS_BASE_URL}/dps/v1/documents\nContent-Type: multipart/form-data\n"
+               "Authorization: Bearer <DPS_TOKEN>\nIdempotency-Key: cts-3f2a9c1e-...\nX-User: rm.sharma\n\n"
+               "--- part \"file\": the document bytes (file name and content type of the upload)\n"
+               "--- part \"request\": application/json\n"
+               "{\"purpose\": \"ASSESSMENT\", \"documentType\": \"FINANCIAL_STATEMENT\", \"cpId\": \"CP-1001\",\n"
+               " \"clientReference\": \"cts-3f2a9c1e-...\", \"asOfDate\": \"2026-03-31\"}"),
+          p("Headers", H3),
+          fields([["Authorization", "text", "yes", "Bearer &lt;DPS_TOKEN&gt;: the service token (vault). DPS keeps only its SHA-256."],
+                  ["Idempotency-Key", "text", "yes", "unique per upload (CTS: cts-&lt;uuid&gt;). The same key on a retry returns the same job, never a second one."],
+                  ["X-User", "text", "no", "the person who uploaded (shown and audited as the uploader)."]]),
+          p("Part \"file\"", H3),
+          p("The document: PDF, DOCX, XLSX, XLS, CSV, PNG or JPEG, 50 MB at most. DPS checks the content, not only "
+            "the name (a .pdf that is not a PDF is refused; macro files are refused)."),
+          p("Part \"request\" (JSON) - CTS sends the first 5 fields; the others are optional", H3),
+          fields([["purpose", "text", "yes", "ONBOARDING, AMENDMENT or ASSESSMENT: the screen it comes from."],
+                  ["documentType", "text", "no", "LOAN_AGREEMENT, SANCTION_LETTER (onboarding); AMENDMENT, WAIVER_CONSENT (amendment); FINANCIAL_STATEMENT, COMPLIANCE_CERTIFICATE, STOCK_STATEMENT (assessment). Empty: DPS finds the type."],
+                  ["cpId", "text", "yes", "the CP the document belongs to (CP-1001)."],
+                  ["clientReference", "text", "yes", "CTS's id for this upload (CTS uses the Idempotency-Key). It comes back in the callback."],
+                  ["asOfDate", "date", "no", "the period end, for statements and certificates (YYYY-MM-DD)."],
+                  ["loanCurrency", "text", "no", "3 letters (INR). Not sent: DPS reads it from cov_credit_proposal_cache."],
+                  ["baseCovenants", "list", "no", "the CP's approved covenants, for an amendment. Not sent: DPS reads them from cov_applied_covenant."],
+                  ["fxRates", "map", "no", "{\"GBP\": 104.2}: rates for a statement in another currency."],
+                  ["obligorId, borrowerId, facilityIds", "text, list", "no", "extra ids that link the document."],
+                  ["basis, legalEntity, cycleId", "text", "no", "STANDALONE / CONSOLIDATED; the entity; the monitoring cycle."],
+                  ["expectedCurrency, expectedUnits", "text", "no", "what the statement should be in (checked, warned if not)."],
+                  ["amendsVersionId", "text", "no", "for an amendment: the agreement version it amends."]]),
+          p("What DPS does with purpose + documentType", H3),
+          table([["purpose", "documentType", "DPS reads it as", "The result holds"],
+                 ["ONBOARDING", "LOAN_AGREEMENT / SANCTION_LETTER", "that type", "covenants"],
+                 ["ONBOARDING", "(empty)", "finds the type itself", "covenants"],
+                 ["AMENDMENT", "AMENDMENT / WAIVER_CONSENT", "that type", "amendmentChanges"],
+                 ["AMENDMENT", "(empty)", "an amendment; a waiver is found and read as one", "amendmentChanges"],
+                 ["ASSESSMENT", "FINANCIAL_STATEMENT", "that type", "figures"],
+                 ["ASSESSMENT", "COMPLIANCE_CERTIFICATE", "that type", "certificateStatuses"],
+                 ["ASSESSMENT", "STOCK_STATEMENT", "that type", "stockStatement and figures"],
+                 ["ASSESSMENT", "(empty)", "finds the type itself", "what that type gives"]],
+                [0.15, 0.33, 0.3, 0.22]),
+          p("A type the person chose is still checked. If the file reads as another type, the result says so "
+            "(warning TYPE_MISMATCH and documentProfile.suggestedPurpose) and waits for a person.", SMALL),
           PageBreak()]
 
-    # 3 API 2
-    s += [p("3. API 2: the one callback (DPS -> CTS)", H1),
-          code("POST {DPS_CORE_BASE_URL}/api/v1/dps/callbacks     application/json\n"
-               "X-DPS-Signature: sha256=<HMAC-SHA256 of the exact body bytes, key DPS_EVENTS_PUSH_SECRET>\n\n"
-               "{\"events\": [{\"eventId\": \"...\", \"seq\": 42, \"type\": \"dps.extraction.needs_review\",\n"
-               "   \"jobId\": \"...\", \"documentVersionId\": \"...\", \"occurredAt\": \"...\",\n"
-               "   \"payload\": {\"clientReference\": \"cts-...\", \"resultUrl\": \"/dps/v1/jobs/.../result\",\n"
-               "               \"result\": { dps.app-result/1.0 } }}]}"),
-          table([["Event type", "Means"],
-                 ["dps.extraction.completed", "read; nothing for a person to check (with result)"],
-                 ["dps.extraction.needs_review", "read; a person should check (with result). In production every result waits for a person (DPS_ROLLOUT_DEFAULT=ASSISTED)"],
-                 ["dps.job.failed / dps.job.dead", "could not be read (errorCode, message): e.g. an encrypted or damaged file"],
-                 ["dps.job.cancelled", "cancelled"]],
+    # 3 response
+    s += [p("3. The one API: response", H1),
+          p("DPS answers <b>at once</b>; it does not wait until the document is read.", BODY),
+          code("HTTP 202 Accepted        (200 OK with \"duplicate\": true when this file was already read for this CP)\n"
+               "Location: /dps/v1/jobs/7d1c...\n\n"
+               "{\"jobId\": \"7d1c0b6e-...\", \"documentVersionId\": \"sha256-9f86d081884c7d65...\",\n"
+               " \"status\": \"QUEUED\", \"duplicate\": false, \"clientReference\": \"cts-3f2a9c1e-...\",\n"
+               " \"links\": {\"self\": \"/dps/v1/jobs/7d1c...\", \"result\": \"/dps/v1/jobs/7d1c.../result\"}}"),
+          fields([["jobId", "text", "always", "DPS's id for this reading. CTS uses it for everything after (the screen's {jobId})."],
+                  ["documentVersionId", "text", "always", "the file's id, from its SHA-256: the same bytes are one version."],
+                  ["status", "text", "always", "QUEUED for a new job; for a duplicate, the job's current status (RUNNING, DONE, NEEDS_REVIEW ...)."],
+                  ["duplicate", "true/false", "always", "true: this file was already read for this CP, or this Idempotency-Key was already used: the same job, no second reading."],
+                  ["clientReference", "text", "always", "the clientReference CTS sent."],
+                  ["links.self, links.result", "text", "always", "DPS's support URLs for the job and its result."]]),
+          p("Errors", H2),
+          p("Every error has the same body:"),
+          code("{\"code\": \"FILE_TOO_LARGE\", \"message\": \"The file is larger than 50 MB.\",\n"
+               " \"details\": {}, \"timestamp\": \"2026-11-30T10:15:02.120Z\"}"),
+          table([["HTTP", "code", "When", "What CTS does"],
+                 ["400", "VALIDATION_FAILED", "the request JSON is not valid (details.fields says which)", "shows it"],
+                 ["400", "INVALID_INPUT", "the documentType does not fit the purpose", "shows it"],
+                 ["400", "BASE_REQUIRED", "an amendment for a CP with no approved covenant in CTS", "shows it"],
+                 ["400", "EMPTY_FILE / UNSUPPORTED_FORMAT", "an empty file / not a format DPS reads", "shows it"],
+                 ["413", "FILE_TOO_LARGE", "over 50 MB", "shows it"],
+                 ["422", "FILE_REFUSED", "the content is not its type, or a macro file (details.reason)", "shows it"],
+                 ["401", "UNAUTHORIZED", "wrong token, or a caller outside DPS_SERVICE_ALLOWED_NETWORKS", "configuration"],
+                 ["409", "IDEMPOTENCY_KEY_REUSED", "the same key with a different request", "never happens: one key per upload"],
+                 ["429", "USER_QUEUE_FULL / QUEUE_FULL", "too many documents waiting; header Retry-After", "shows it; try later"],
+                 ["502-504", "BUSY_RETRY (503)", "DPS busy or restarting", "sends the same request again, twice at most"]],
+                [0.1, 0.27, 0.38, 0.25]),
+          p("covenant-service passes DPS's refusal to the screen as <b>DPS_REFUSED</b> with DPS's status and message. "
+            "Its own checks before calling DPS give INVALID_PURPOSE, INVALID_DOCUMENT_TYPE, EMPTY_FILE (400) and "
+            "FILE_TOO_LARGE (413).", SMALL),
+          PageBreak()]
+
+    # 4 callback
+    s += [p("4. The answer back: the callback (DPS -> CTS)", H1),
+          p("When DPS has read the document it calls covenant-service <b>once</b>. Direct, not through the gateway. "
+            "covenant-service only checks the signature and answers 202; the screens read the result from the "
+            "database (section 6)."),
+          code("POST {DPS_CORE_BASE_URL}/api/v1/dps/callbacks\nContent-Type: application/json\n"
+               "X-DPS-Signature: sha256=5d41402abc4b2a76b9719d911017c592...\n\n"
+               "{\"events\": [{\n"
+               "  \"eventId\": \"0b8e...\", \"seq\": 42, \"type\": \"dps.extraction.needs_review\",\n"
+               "  \"occurredAt\": \"2026-11-30T10:16:40.513Z\", \"tenantId\": \"default\", \"correlationId\": \"...\",\n"
+               "  \"jobId\": \"7d1c0b6e-...\", \"documentVersionId\": \"sha256-9f86...\", \"schema\": \"dps.event/1.0\",\n"
+               "  \"payload\": {\"clientReference\": \"cts-3f2a9c1e-...\", \"resultUrl\": \"/dps/v1/jobs/7d1c.../result\",\n"
+               "              \"pipelineVersion\": \"...\", \"schemaVersion\": \"1.0\",\n"
+               "              \"result\": { ... the result, section 5 ... }}\n}]}"),
+          p("Header", H3),
+          fields([["X-DPS-Signature", "text", "yes", "sha256=&lt;hex HMAC-SHA256 of the exact body bytes, key DPS_EVENTS_PUSH_SECRET&gt;. CTS recomputes it with DPS_CALLBACK_SECRET (the same value) and compares in constant time."]]),
+          p("Each event", H3),
+          fields([["eventId", "text", "yes", "unique: a receiver that sees one twice skips it (delivery is at least once)."],
+                  ["seq", "number", "yes", "the order: events come oldest first."],
+                  ["type", "text", "yes", "what happened (table below)."],
+                  ["occurredAt", "date-time", "yes", "when, UTC."],
+                  ["jobId", "text", "yes", "the jobId of the one API's response."],
+                  ["documentVersionId", "text", "yes", "the file's id."],
+                  ["tenantId, correlationId, schema", "text", "yes", "default; the request's trace id; dps.event/1.0."],
+                  ["payload.clientReference", "text", "yes", "the clientReference CTS sent: which upload this is."],
+                  ["payload.result", "object", "done / needs review", "what DPS read (section 5)."],
+                  ["payload.resultUrl", "text", "done / needs review", "DPS's support URL of the result."],
+                  ["payload.errorCode, payload.message", "text", "failed", "why it could not be read (e.g. ENCRYPTED: a PDF with a password)."],
+                  ["payload.resultError", "text", "rarely", "RESULT_UNAVAILABLE: the result could not be put in the callback; it is in the database."]]),
+          Spacer(1, 8),
+          table([["type", "Means", "What the screen shows"],
+                 ["dps.extraction.completed", "read; nothing for a person to check", "done"],
+                 ["dps.extraction.needs_review", "read; a person should check (in production: every result)", "needs_review"],
+                 ["dps.job.failed / dps.job.dead", "could not be read (errorCode, message)", "failed, with the reason"],
+                 ["dps.job.cancelled", "cancelled", "failed"],
+                 ["dps.job.retry_wait, dps.job.moved", "progress only (a retry, a bigger worker): CTS may ignore them", "still sent"]],
+                [0.33, 0.45, 0.22]),
+          p("Response from CTS", H3),
+          table([["HTTP", "When", "What DPS does"],
+                 ["202", "the signature is right", "moves on to the next events"],
+                 ["401", "no signature, or a wrong one", "keeps the events and tries again every 30 s; alert"],
+                 ["no answer / 5xx", "CTS down", "tries again every 30 s until CTS answers (nothing is lost)"]],
+                [0.15, 0.4, 0.45]),
+          PageBreak()]
+
+    # 5 result
+    s += [p("5. The result (dps.app-result/1.0)", H1),
+          p("The same object is in the callback (payload.result) and in the CTS endpoints' response (result). Every "
+            "item carries its <b>evidence</b> and says whether a person must check it."),
+          code("{\"schema\": \"dps.app-result/1.0\", \"jobId\": \"7d1c...\", \"status\": \"NEEDS_REVIEW\",\n"
+               " \"documentProfile\": {\"documentType\": \"COMPLIANCE_CERTIFICATE\", \"suggestedPurpose\": null, ...},\n"
+               " \"covenants\": [], \"amendmentChanges\": [], \"figures\": [], \"stockStatement\": null,\n"
+               " \"certificateStatuses\": [{\"fieldId\": \"f-21\", \"covenant\": \"DSCR\", \"figure\": \"1.45\",\n"
+               "    \"declared\": \"COMPLIED\", \"confidence\": 0.92, \"needsReview\": false,\n"
+               "    \"evidence\": {\"page\": 1, \"quote\": \"DSCR 1.45 (required 1.20): complied\", \"readBy\": \"RULES\"}}],\n"
+               " \"scheduleTerms\": [], \"agreementTerms\": [], \"effectiveDate\": null, \"warnings\": []}"),
+          p("Top level", H3),
+          fields([["schema, jobId", "text", "yes", "dps.app-result/1.0; the job."],
+                  ["status", "text", "yes", "DONE or NEEDS_REVIEW."],
+                  ["documentProfile", "object", "yes", "what the document is (below)."],
+                  ["covenants", "list", "yes", "agreement / sanction letter: the covenants (below). Empty for others."],
+                  ["amendmentChanges, effectiveDate", "list, date", "yes", "amendment / waiver: the changes (below)."],
+                  ["figures", "list", "yes", "statement or stock statement: the line items (below)."],
+                  ["certificateStatuses", "list", "yes", "certificate: what it declared per covenant (below)."],
+                  ["stockStatement", "object", "yes", "stock statement: stock, receivables, drawing power (below); else null."],
+                  ["scheduleTerms, agreementTerms", "list", "yes", "agreement: reporting duties and key terms (amount, dates)."],
+                  ["warnings", "list", "yes", "{code, message, fieldId}: plain-English message, e.g. TYPE_MISMATCH, CURRENCY_DIFFERS."]]),
+          p("documentProfile", H3),
+          fields([["documentType", "text", "yes", "what the document really is (LOAN_AGREEMENT ... STOCK_STATEMENT, OTHER)."],
+                  ["suggestedPurpose", "text", "no", "set when it was sent from the wrong screen: the screen where it belongs."],
+                  ["typeConfidence, legibility", "number, text", "no", "0-1; GOOD / PARTIAL / POOR."],
+                  ["reportingPeriod, currency, units", "object, text", "no", "{from, to}; INR; CRORE ..."],
+                  ["keyPages, identifiers, facilityCandidates", "lists", "no", "the pages that matter; ids found (with evidence); facility ids."],
+                  ["signatureStatus, issuer", "text", "no", "SIGNED / UNKNOWN; who issued it."],
+                  ["missingRequiredFields", "list", "no", "what this kind of document usually shows but was not found."]]),
+          p("Common to every item (covenants, changes, figures, certificate statuses)", H3),
+          fields([["fieldId", "text", "yes", "the item's id."],
+                  ["confidence", "number", "yes", "0-1 (null: a person must check)."],
+                  ["needsReview", "true/false", "yes", "true: a person must check this item."],
+                  ["evidence", "object", "yes", "{page, quote, sheet, cell, readBy}: readBy is RULES, AI, RULES_AND_AI or PERSON."]]),
+          PageBreak(),
+          p("covenants (agreement, sanction letter)", H3),
+          fields([["name", "text", "yes", "short name a person reads (Debt Service Coverage Ratio)."],
+                  ["category", "text", "yes", "FINANCIAL or NON_FINANCIAL."],
+                  ["expression", "text", "yes", "financial: the test (DSCR >= 1.30); non-financial: the quote."],
+                  ["frequency, cron", "text", "no", "CTS Frequency (MONTHLY, QUARTERLY, YEARLY, CUSTOM); half-yearly is CUSTOM with cron 0 0 2 1 1,7 ?."],
+                  ["startDate", "date", "no", "first test date."],
+                  ["possible", "true/false", "yes", "true: maybe a covenant; a person decides."]]),
+          p("amendmentChanges (amendment, waiver)", H3),
+          fields([["appliedCovenantId", "text", "no", "the CTS applied covenant it changes (cov_applied_covenant.id)."],
+                  ["name, description", "text", "yes", "the covenant; what changes, in plain words."],
+                  ["change", "text", "yes", "THRESHOLD_CHANGED, DEFINITION_CHANGED, ADDED, REMOVED, WAIVED, SCHEDULE_CHANGED."],
+                  ["from, to", "text", "no", "the test before and after (DSCR >= 1.20 -> DSCR >= 1.30)."],
+                  ["effectiveDate", "date", "no", "from when."]]),
+          p("figures (financial statement, stock statement)", H3),
+          fields([["key", "text", "yes", "the line (EBITDA, TOTAL_DEBT, REVENUE ...)."],
+                  ["label", "text", "no", "the line as printed."],
+                  ["value, unit", "number, text", "yes", "the amount and its unit (INR_CRORE)."],
+                  ["asOfDate, basis", "date, text", "no", "the period end; STANDALONE / CONSOLIDATED."]]),
+          p("certificateStatuses (compliance certificate)", H3),
+          fields([["covenant", "text", "yes", "the covenant the certificate speaks of."],
+                  ["figure", "text", "no", "the figure it states (1.45)."],
+                  ["declared", "text", "yes", "COMPLIED, BREACHED or NOT_STATED."],
+                  ["measureKey", "text", "no", "reserved (null)."]]),
+          p("stockStatement (stock statement)", H3),
+          fields([["asOfDate, currency, units", "date, text", "no", "the statement's date, currency and scale."],
+                  ["rawMaterials, workInProgress, finishedGoods, stockInTransit, totalStock", "item", "no", "each {value + the common fields}."],
+                  ["receivablesUpTo90Days, receivablesOver90Days, receivablesTotal, tradeCreditors", "item", "no", "each {value + the common fields}."],
+                  ["marginStockPct, marginReceivablesPct, drawingPower, sanctionedLimit, outstanding, dpShortfall", "item", "no", "each {value + the common fields}."]]),
+          PageBreak()]
+
+    # 6 CTS endpoints
+    s += [p("6. The CTS endpoints the screens use", H1),
+          p("These 3 endpoints belong to CTS (covenant-service, class DpsDocumentController). They go through the "
+            "gateway with the user's login, like every CTS API. They exist so that the screen never talks to DPS."),
+          p("6.1 Upload: POST /api/v1/credit-proposals/{cpId}/dps-documents", H2),
+          code("POST /api/v1/credit-proposals/CP-1001/dps-documents      multipart/form-data (user's login)\n"
+               "file=<the file>  purpose=ASSESSMENT  documentType=FINANCIAL_STATEMENT  asOfDate=2026-03-31"),
+          fields([["file", "file", "yes", "the document."],
+                  ["purpose", "text", "yes", "ONBOARDING, AMENDMENT or ASSESSMENT."],
+                  ["documentType", "text", "no", "as in the DPS request; empty: DPS finds it."],
+                  ["asOfDate", "date", "no", "the period end (YYYY-MM-DD)."]]),
+          p("covenant-service checks these, makes the one DPS call (section 2) with cpId, a new clientReference and "
+            "the user, and answers <b>202</b> with the document's view (below; state <i>sent</i>)."),
+          p("6.2 List: GET /api/v1/credit-proposals/{cpId}/dps-documents", H2),
+          p("The CP's documents sent to DPS, newest first (200 at most): a list of views."),
+          p("6.3 One: GET /api/v1/credit-proposals/{cpId}/dps-documents/{jobId}", H2),
+          p("One view; 404 NOT_FOUND when this jobId is not an upload of this CP. The screen calls it every few "
+            "seconds while the state is <i>sent</i>."),
+          p("The view (response of all 3)", H3),
+          code("{\"id\": \"7d1c0b6e-...\", \"cpId\": \"CP-1001\", \"purpose\": \"ASSESSMENT\",\n"
+               " \"documentType\": \"FINANCIAL_STATEMENT\", \"fileName\": \"fs-mar-2026.pdf\", \"state\": \"needs_review\",\n"
+               " \"dpsJobId\": \"7d1c0b6e-...\", \"error\": null, \"uploadedBy\": \"rm.sharma\",\n"
+               " \"uploadedAt\": \"2026-11-30T10:15:02Z\", \"updatedAt\": \"2026-11-30T10:16:40Z\",\n"
+               " \"result\": { ... the result, section 5 ... }}"),
+          fields([["id, dpsJobId", "text", "yes", "DPS's jobId (the same value twice)."],
+                  ["cpId, purpose, documentType", "text", "yes", "what was sent (documentType null: DPS was asked to find it)."],
+                  ["fileName, uploadedBy, uploadedAt, updatedAt", "text, date-time", "yes", "the file; who sent it; when; last change."],
+                  ["state", "text", "yes", "<b>sent</b> (DPS is reading), <b>needs_review</b> (read, a person should check), <b>done</b>, <b>failed</b>."],
+                  ["error", "text", "failed", "why it could not be read (code: message)."],
+                  ["result", "object", "done / needs review", "the result (section 5); null while sent or failed."]]),
+          p("Where the view comes from: covenant-service (class DpsJobs) reads dps_job, its latest dps_run "
+            "(app_result_json) and cov_document_upload in the one database. No copy is kept in CTS.", SMALL),
+          PageBreak()]
+
+    # 7 screens
+    s += [p("7. Screen by screen", H1),
+          p("Each screen makes the same calls: the CTS upload endpoint, then the CTS read endpoint. covenant-service "
+            "makes the one DPS call in between. What differs is the button, purpose and documentType, and which part "
+            "of the result the screen shows.")]
+
+    def screen(title: str, where: str, sent: str, seq: list[tuple], shows: list[list[str]], extra: str = "") -> list:
+        block = [p(title, H2), p(f"<b>Where:</b> {where}"), p(f"<b>Sent:</b> {sent}"), sequence(LANES, seq),
+                 table([["The screen shows", "From the result"], *shows], [0.45, 0.55])]
+        if extra:
+            block.append(p(extra, SMALL))
+        return [KeepTogether(block), Spacer(1, 6)]
+
+    upload_seq = [(0, 1, "POST .../CP-1001/dps-documents", "call"),
+                  (1, 2, "THE ONE API: POST /dps/v1/documents", "the-one-api"),
+                  (2, 1, "202 { jobId }", "answer"), (1, 0, "202 { state: sent }", "answer"),
+                  (2, 1, "callback (signed)", "the-one-api"),
+                  (0, 1, "GET .../dps-documents/{jobId}", "call"), (1, 0, "200 { state, result }", "answer")]
+
+    s += screen("7.1 Onboarding: \"Upload agreement\"",
+                "Covenant Onboarding, choose a CP: button <b>Upload agreement</b> next to "
+                "\"Add custom covenant\". A dialog: the file, and Type (Loan agreement, Sanction letter, or Let DPS decide).",
+                "purpose=ONBOARDING, documentType=LOAN_AGREEMENT or SANCTION_LETTER (or empty).",
+                upload_seq,
+                [["a grid row for each covenant that is in the CTS library (matched by name, or by measure and direction, "
+                  "libraryMatch.ts): the agreement's value beside the library's value, buttons \"Use agreement value\" / "
+                  "\"Use library value\"; unticked until the person ticks it", "covenants[]: name, category, expression, frequency, cron, startDate"],
+                 ["\"Not in the library\" list, each with \"Add as custom\" (opens the existing custom-covenant form prefilled)", "covenants[] with no library match"],
+                 ["\"This looks like a ...\" when the file is not an agreement", "documentProfile.documentType, suggestedPurpose, warnings TYPE_MISMATCH"],
+                 ["page and quote for each covenant", "evidence.page, evidence.quote"]],
+                "Nothing is applied to the CP until the person presses the existing \"Confirm and apply\" (CTS's own API, unchanged).")
+
+    s += screen("7.2 Assessment: \"Upload statement\"",
+                "Monitoring, Assess CP: button <b>Upload statement</b> next to \"Cycle history\". A dialog: the file, Type "
+                "(Financial statement, Stock statement, Compliance certificate, or Let DPS decide) and Period end.",
+                "purpose=ASSESSMENT, documentType=FINANCIAL_STATEMENT, STOCK_STATEMENT or COMPLIANCE_CERTIFICATE (or empty), asOfDate.",
+                upload_seq,
+                [["box \"Documents read by DPS\": one row per document (type, file, state, date) with \"View\"", "the list endpoint (6.2): documentProfile.documentType, state"],
+                 ["\"View\": the figures, or the certificate statuses, or the stock lines, each with page and quote", "figures[], certificateStatuses[], stockStatement"],
+                 ["warnings in plain English (another currency, wrong document ...)", "warnings[].message"]],
+                "A statement in another currency than the loan is read and shown with a CURRENCY_DIFFERS warning; its figures are not stored until an FX rate is given.")
+
+    s += screen("7.3 Assessment: the existing \"Upload certificate\"",
+                "Monitoring, Assess CP, compliance certificate panel: the existing button <b>Upload certificate</b>.",
+                "the certificate is stored in CTS exactly as before (CTS's own API, unchanged), and also sent with "
+                "purpose=ASSESSMENT, documentType=COMPLIANCE_CERTIFICATE.",
+                upload_seq,
+                [["under each covenant's status: \"Certificate: complied (1.45)\" or \"breached\"", "certificateStatuses[]: covenant, declared, figure"],
+                 ["the certificate in \"Documents read by DPS\"", "the list endpoint (6.2)"]])
+
+    s += [KeepTogether([
+        p("7.4 Amendment and waiver (the CTS screen comes later)", H2),
+        p("<b>Sent:</b> purpose=AMENDMENT, documentType=AMENDMENT or WAIVER_CONSENT (or empty). The same calls as above. "
+          "DPS reads the CP's approved covenants itself (cov_applied_covenant + cov_covenant_master) and answers with "
+          "<b>amendmentChanges[]</b>: appliedCovenantId, change, from, to, effectiveDate. The DPS side is ready and "
+          "tested; the CTS screen with its button is planned for later."),
+        p("7.5 Approving a statement's figures (the CTS screen comes later)", H2),
+        p("A statement's figures are stored for CTS (cov_staging_value, under DPS's own 2 data sources) only after a "
+          "person approved them. That is DPS's review call, <font face='Courier'>POST /dps/v1/jobs/{jobId}/review</font> "
+          "(or /close), which covenant-service will make from the review screen the CTS developer builds with the "
+          "assessment flow. It is not needed for the screens above; DPS's side is ready and tested.", NOTE)])]
+
+    s += [p("7.6 What happens when ...", H2),
+          table([["Case", "What happens"],
+                 ["the wrong file on the wrong screen", "read as what it really is: warning TYPE_MISMATCH, suggestedPurpose; waits for a person"],
+                 ["the same file twice for the same CP", "the same job comes back (duplicate: true); no second reading"],
+                 ["DPS busy or restarting", "covenant-service sends the same request again on 502-504, twice at most (same Idempotency-Key)"],
+                 ["covenant-service down when DPS finishes", "DPS tries the callback again every 30 s; nothing is lost"],
+                 ["a scan or a photo", "read page by page as images"],
+                 ["a damaged, encrypted or macro file", "refused at upload (FILE_REFUSED), or the state becomes failed with the reason"]],
                 [0.35, 0.65]),
-          Spacer(1, 4),
-          p("CTS (DpsCallbackController) checks the signature in constant time: 202 when it is right, 401 when it is "
-            "missing or wrong. DPS sends the events in order and moves on only after a 2xx; if CTS is down it tries "
-            "again every 30 seconds (at least once delivery, CTS de-duplicates by eventId). One event whose result "
-            "cannot be built never blocks the others: it goes without its result, with resultError, and CTS reads "
-            "the result from the tables anyway."),
-          p("The result (dps.app-result/1.0)", H2),
-          table([["Part", "What it holds"],
-                 ["documentProfile", "documentType (what the document really is), suggestedPurpose (the screen where it belongs, when it was uploaded on the wrong one), page count, legibility"],
-                 ["covenants", "agreement or sanction letter: name, category FINANCIAL / NON_FINANCIAL, expression (e.g. DSCR >= 1.30), frequency, start date"],
-                 ["amendmentChanges", "amendment or waiver: the applied covenant, change (THRESHOLD_CHANGED, ADDED, REMOVED, WAIVED ...), from, to, effective date"],
-                 ["figures", "statement: key, label as printed, value, unit, period end"],
-                 ["certificateStatuses", "certificate: covenant, figure, declared COMPLIED / BREACHED / NOT_STATED"],
-                 ["stockStatement", "stock statement: stock, debtors, creditors, drawing power ..."],
-                 ["warnings", "plain-English warnings with a code (TYPE_MISMATCH, CURRENCY_DIFFERS, ...)"],
-                 ["every item", "evidence: page and quote; readBy RULES / AI / RULES_AND_AI; needsReview; confidence"]],
-                [0.22, 0.78]),
           PageBreak()]
 
-    # 4 flows
-    s += [p("4. The flows in the CTS app", H1),
-          p("Every flow is the same 6 steps; only the screen, the purpose and what comes back differ."),
-          flow_diagram([("1 Screen", "person picks\nthe file", NAVY), ("2 CTS", "checks it,\nmakes call 1", NAVY),
-                        ("3 DPS", "202 jobId,\nqueued", TEAL), ("4 Worker", "reads it:\nrules, then AI", TEAL),
-                        ("5 Callback", "signed,\nto CTS", TEAL), ("6 Screen", "shows the\nresult", NAVY)]),
-          p("While DPS reads (step 4) the screen shows <b>sent</b> and asks API 5 every few seconds. Then it shows "
-            "<b>needs_review</b> (read, a person should check), <b>done</b>, or <b>failed</b> with the reason.", SMALL)]
-
-    s += [KeepTogether([
-        p("4.1 Onboarding: the loan agreement or sanction letter", H2),
-        p("<b>Screen:</b> Covenant Onboarding, choose a CP, button <b>Upload agreement</b> (next to Add custom "
-          "covenant). <b>Call:</b> purpose ONBOARDING, documentType LOAN_AGREEMENT or SANCTION_LETTER, or none."),
-        flow_diagram([("Upload agreement", "CP's onboarding grid", NAVY), ("DPS reads", "covenants with\npage + quote", TEAL),
-                      ("Match library", "libraryMatch.ts:\nname or measure", NAVY), ("Person decides", "agreement value\nor library value", NAVY),
-                      ("Confirm and apply", "the existing button", NAVY)]),
-        p("A covenant that is in the CTS library gets its row with the agreement's value beside the library's value "
-          "(\"Use agreement value\" / \"Use library value\"); the row stays unticked until the person ticks it. A "
-          "covenant not in the library is listed under the grid with <b>Add as custom</b>, which opens the existing "
-          "custom-covenant form prefilled. Nothing is applied until <b>Confirm and apply</b>. A document that is not "
-          "an agreement (a statement uploaded here) is flagged with its suggested screen.")])]
-
-    s += [KeepTogether([
-        p("4.2 Assessment: financial statement, compliance certificate, stock statement", H2),
-        p("<b>Screen:</b> Monitoring, Assess CP, button <b>Upload statement</b> (next to Cycle history): the person "
-          "picks the type and the period end. <b>Call:</b> purpose ASSESSMENT with FINANCIAL_STATEMENT, "
-          "COMPLIANCE_CERTIFICATE or STOCK_STATEMENT (or none: DPS finds it), asOfDate."),
-        flow_diagram([("Upload statement", "type + period end", NAVY), ("DPS reads", "figures / statuses /\nstock lines", TEAL),
-                      ("Documents read by DPS", "the new box:\nstate + View", NAVY), ("Certificate line", "under each\ncovenant status", NAVY)]),
-        p("The box <b>Documents read by DPS</b> lists each document with its state; <b>View</b> shows what DPS read "
-          "with page and quote. For a statement DPS takes the loan currency from CTS (cov_credit_proposal_cache); a "
-          "statement in another currency is read and shown with a CURRENCY_DIFFERS warning, and its figures are not "
-          "stored until an FX rate is given.")])]
-
-    s += [KeepTogether([
-        p("4.3 Assessment: the existing \"Upload certificate\"", H2),
-        p("The existing button stores the certificate in CTS exactly as before, <b>and</b> sends it to DPS "
-          "(purpose ASSESSMENT, COMPLIANCE_CERTIFICATE). What the certificate declared shows under each covenant's "
-          "status, e.g. <i>Certificate: complied (1.45)</i>."),
-        flow_diagram([("Upload certificate", "existing button", NAVY), ("CTS stores it", "as today", NAVY),
-                      ("Also to DPS", "call 1", TEAL), ("Status line", "Certificate:\ncomplied (1.45)", NAVY)])])]
-
-    s += [KeepTogether([
-        p("4.4 Figures into CTS (cov_staging_value)", H2),
-        p("A statement's figures are stored for CTS only after a person approved them: <i>POST "
-          "/dps/v1/jobs/{jobId}/review</i> with the decisions (or <i>/close</i>), then DPS writes the approved figures "
-          "into cov_staging_value under its own 2 data sources (inactive, so CTS's own ingestion never pulls them; a "
-          "CTS measure points at them to use DPS figures). DPS never reads, replaces or deletes a figure CTS ingested "
-          "itself. <b>The CTS screen for this review is not built yet</b>: it comes with the assessment flow the CTS "
-          "developer builds; the DPS side is ready and tested (the end-to-end test does it with the API).", NOTE)])]
-
-    s += [KeepTogether([
-        p("4.5 Amendment and waiver (the CTS screen comes later)", H2),
-        p("<b>Call:</b> purpose AMENDMENT with AMENDMENT or WAIVER_CONSENT (or none). DPS reads the CP's approved "
-          "covenants itself from CTS (cov_applied_covenant + cov_covenant_master) and answers with "
-          "<b>amendmentChanges</b>: which applied covenant changes, from what to what, from when. A CP with no "
-          "approved covenants is refused (BASE_REQUIRED). The DPS side is ready and tested; the CTS screen with its "
-          "button is planned for later."),
-        flow_diagram([("Upload amendment", "(screen later)", GREY), ("DPS reads CP's", "approved covenants\nfrom CTS", TEAL),
-                      ("DPS reads", "the changes", TEAL), ("Person decides", "apply each change", GREY)])])]
-
-    s += [p("4.6 What happens when ...", H2),
-          table([["Case", "What DPS and CTS do"],
-                 ["the wrong document on the wrong screen", "read as what it really is; TYPE_MISMATCH warning, suggestedPurpose; waits for a person. Example: the waiver sample uploaded as an amendment"],
-                 ["the same file twice for the same CP", "the same job comes back (no second reading); the second upload gets its own callback"],
-                 ["DPS is busy or restarting", "CTS retries 502-504 twice with the same Idempotency-Key; DPS answers 503 BUSY_RETRY on a database hiccup"],
-                 ["CTS is down when DPS finishes", "the callback is retried every 30 s until CTS answers"],
-                 ["a scan or a photo", "DPS reads it page by page as images (vision model)"],
-                 ["a damaged, encrypted or macro file", "refused at upload (FILE_REFUSED) or the job fails with the reason"],
-                 ["a worker stops mid-document", "its lease runs out; another worker takes the job; a file that stops a worker twice is set aside (DEAD)"]],
-                [0.33, 0.67]),
-          PageBreak()]
-
-    # 5 database
-    s += [p("5. The database", H1),
-          p("One script for the DBA: <b>db/cts-db-update.sql</b> (rollback: db/cts-db-rollback.sql; instructions: "
-            "db/README-DBA.md). It only adds; no CTS column, constraint or row is changed or dropped. 39 tables become "
-            "46."),
-          table([["Table", "What it holds"],
-                 ["dps_job", "one row per document job: status, lease, attempts, Idempotency-Key, CTS's clientReference"],
-                 ["dps_run", "each result; app_result_json is the result the screens show"],
-                 ["dps_document_cp_link", "the CPs a document belongs to"],
-                 ["dps_review_decision", "every reviewer decision (append-only)"],
-                 ["dps_event_feed", "the events of the callback, in order"],
-                 ["dps_control", "small control rows: push cursor, scheduler lock, limits, caches"],
-                 ["dps_trace", "history and diagnostics: attempts, AI calls, tokens and cost"],
-                 ["cov_document_upload (+11 dps_ columns)", "the documents DPS received (dps_status set); CTS's own rows untouched"],
-                 ["cov_staging_value (+10 dps_ columns)", "approved figures under DPS's 2 data sources only"],
-                 ["cov_ops_audit (+6 dps_ columns)", "DPS's audit rows and daily seals (append-only)"],
-                 ["cov_applied_covenant (C1 fix)", "4 columns the CTS code reads, kept equal to the old ones by 2 triggers"]],
-                [0.34, 0.66]),
-          Spacer(1, 4),
-          p("The login <b>dps_app</b> may change only DPS's tables and its own rows in the 2 shared tables, insert "
-            "audit rows, and read 3 CTS tables (applied covenants, covenant library, CP cache). On AWS RDS set "
-            "log_bin_trust_function_creators = 1 first (the script header says why)."),
-
-          p("6. Configuration", H1),
+    # 8
+    s += [p("8. Database, settings, hand-over", H1),
+          p("Database", H2),
+          p("The DBA runs one script once: <b>db/cts-db-update.sql</b> (instructions db/README-DBA.md; undo "
+            "db/cts-db-rollback.sql). It only adds: 7 dps_* tables, dps_ columns on cov_document_upload, "
+            "cov_staging_value and cov_ops_audit, triggers, 3 inactive data-source rows, and the login dps_app. No "
+            "CTS column, constraint or row is changed or dropped. DPS reads 3 CTS tables, read-only "
+            "(cov_applied_covenant, cov_covenant_master, cov_credit_proposal_cache), and writes only its own rows."),
+          p("Settings", H2),
           table([["Where", "Setting", "Value"],
-                 ["covenant-service", "DPS_ENABLED", "true (false: the DPS API is not there, the DPS buttons show an error)"],
+                 ["covenant-service", "DPS_ENABLED", "true"],
                  ["covenant-service", "DPS_BASE_URL", "DPS's address, e.g. http://dps-api:9400"],
-                 ["covenant-service", "DPS_TOKEN", "the service token DPS accepts (vault)"],
-                 ["covenant-service", "DPS_CALLBACK_SECRET", "the callback secret (vault), the same value as DPS's DPS_EVENTS_PUSH_SECRET"],
-                 ["DPS", "DPS_DATABASE_URL", "mysql+pymysql://dps_app:&lt;password&gt;@&lt;db host&gt;:3306/cov_monitoring (production refuses anything but MySQL)"],
-                 ["DPS", "DPS_AUTH_MODE, DPS_SERVICE_TOKEN_SHA256, DPS_SERVICE_ALLOWED_NETWORKS", "SERVICE_TOKEN; the SHA-256 of CTS's token; covenant-service's addresses"],
-                 ["DPS", "DPS_CORE_BASE_URL, DPS_EVENTS_PUSH_PATH, DPS_EVENTS_PUSH_SECRET", "http://&lt;covenant-service&gt;:9310 (direct), /api/v1/dps/callbacks, the secret"],
-                 ["DPS", "DPS_ENV, DPS_ROLLOUT_DEFAULT", "prod, ASSISTED (every result waits for a person)"],
-                 ["CTS gateway", "security.jwt.strict-validation", "true outside development (in dev mode every CTS route is open without a login)"]],
-                [0.17, 0.38, 0.45]),
-          PageBreak()]
-
-    # 7 hand-over
-    s += [p("7. Hand-over: who does what, in order", H1),
+                 ["covenant-service", "DPS_TOKEN", "the service token (vault)"],
+                 ["covenant-service", "DPS_CALLBACK_SECRET", "the callback secret (vault) = DPS's DPS_EVENTS_PUSH_SECRET"],
+                 ["DPS", "DPS_DATABASE_URL", "mysql+pymysql://dps_app:&lt;password&gt;@&lt;db host&gt;:3306/cov_monitoring"],
+                 ["DPS", "DPS_AUTH_MODE / DPS_SERVICE_TOKEN_SHA256 / DPS_SERVICE_ALLOWED_NETWORKS", "SERVICE_TOKEN / SHA-256 of DPS_TOKEN / covenant-service's addresses"],
+                 ["DPS", "DPS_CORE_BASE_URL / DPS_EVENTS_PUSH_PATH / DPS_EVENTS_PUSH_SECRET", "http://&lt;covenant-service&gt;:9310 / /api/v1/dps/callbacks / the secret"],
+                 ["DPS", "DPS_ENV / DPS_ROLLOUT_DEFAULT", "prod / ASSISTED (every result waits for a person)"],
+                 ["CTS gateway", "security.jwt.strict-validation", "true outside development"]],
+                [0.17, 0.45, 0.38]),
+          p("Hand-over, in order", H2),
           table([["#", "Who", "What"],
-                 ["1", "DBA", "RDS parameter, snapshot, stop covenant-service and DPS; run db/cts-db-update.sql with the dps_app password; check the last result sets (README-DBA.md)."],
-                 ["2", "CTS developer", "Either take the integrated app (private repo cts-with-dps), or give COPILOT-PROMPT.md to GitHub Copilot in the office CTS app: 18 new files and 4 edits, proven to give the tested build file for file. Then run its Verify steps."],
-                 ["3", "Deployment", "Set the settings of section 6 (secrets from the vault); start DPS (API and workers) from the DPS repo; start CTS."],
-                 ["4", "Test", "Run test/cts_integration_test.py against the environment: it must end with 0 failed."],
-                 ["5", "Later", "The amendment screen, and the review screen that approves a statement's figures (4.4)."]],
-                [0.04, 0.16, 0.8]),
-          p("What is in cts-integration/", H2),
-          table([["File", "What it is"],
-                 ["CTS-DPS-INTEGRATION-GUIDE.pdf", "this guide"],
-                 ["COPILOT-PROMPT.md", "the CTS code changes for Copilot, with the flows screen by screen"],
-                 ["db/cts-db-update.sql, db/cts-db-rollback.sql, db/README-DBA.md", "the DBA's script, its rollback and the instructions"],
-                 ["test/cts_integration_test.py", "the end-to-end test through CTS's own API (every flow, every database row)"],
-                 ["test/test-db-script.sh", "the test of the DBA script and its rollback"],
-                 ["tools/copilot_prompt.py, tools/integration_guide.py", "rebuild and prove the prompt; rebuild this guide"]],
-                [0.42, 0.58])]
+                 ["1", "DBA", "Run db/cts-db-update.sql once (README-DBA.md: RDS setting, snapshot, password, checks)."],
+                 ["2", "CTS developer", "Take the integrated app (private repo cts-with-dps), or give COPILOT-PROMPT.md to GitHub Copilot in the office CTS app (18 new files, 4 edits; proven to give the tested build). Run its Verify steps."],
+                 ["3", "Deployment", "Set the settings above; start DPS (API and workers) from the DPS repo; start CTS."],
+                 ["4", "Test", "Run test/cts_integration_test.py against it: it must end with 0 failed."],
+                 ["5", "Later", "The amendment screen (7.4) and the figures review screen (7.5)."]],
+                [0.04, 0.16, 0.8])]
 
     def footer(canvas, doc):
         canvas.saveState()
         canvas.setFont("Helvetica", 7.5)
         canvas.setFillColor(GREY)
-        canvas.drawString(18 * mm, 10 * mm, "CTS + DPS integration guide - 30 Nov 2026")
+        canvas.drawString(18 * mm, 10 * mm, "CTS + DPS integration guide - one API - 30 Nov 2026")
         canvas.drawRightString(A4[0] - 18 * mm, 10 * mm, f"page {doc.page}")
         canvas.restoreState()
 
-    SimpleDocTemplate(str(OUT), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm,
+    SimpleDocTemplate(str(OUT), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=15 * mm,
                       bottomMargin=16 * mm, title="CTS + DPS integration guide", author="CTS DPS team").build(
         s, onFirstPage=footer, onLaterPages=footer)
     print(OUT)
