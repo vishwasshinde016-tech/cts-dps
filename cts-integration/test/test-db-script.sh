@@ -8,7 +8,8 @@
 # Needs a root (SUPER) account: it also proves what an account WITHOUT SUPER gets on a server with binary logging.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-DB="$HERE/../db"
+DB="$HERE/../db"  # DPS repo: cts-integration/test + cts-integration/db
+[ -f "$HERE/cts-db-update.sql" ] && DB="$HERE"  # CTS repo: database/ holds the script and the SQL together
 MYSQL="${MYSQL:-mysql -h127.0.0.1 -uroot}"
 PW="dps-app-test-$(date +%s)-pw"   # a throwaway password for the test account only
 fails=0
