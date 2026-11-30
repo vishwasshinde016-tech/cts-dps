@@ -16,8 +16,8 @@ from dps.models import Job
 CTS_TABLES = """
 CREATE TABLE cov_covenant_master (id VARCHAR(36) PRIMARY KEY, name VARCHAR(255), category VARCHAR(32),
                                   condition_expression TEXT);
-CREATE TABLE cov_applied_covenant (id VARCHAR(36) PRIMARY KEY, cp_id VARCHAR(64), covenant_master_id VARCHAR(36),
-                                   status VARCHAR(16), condition_expression VARCHAR(2000));
+CREATE TABLE cov_applied_covenant (id VARCHAR(36) PRIMARY KEY, cp_id VARCHAR(64), covenant_id VARCHAR(36),
+                                   onboarding_status VARCHAR(16), condition_expression VARCHAR(2000));
 CREATE TABLE cov_credit_proposal_cache (cp_id VARCHAR(64) PRIMARY KEY, attributes_json VARCHAR(4000));
 INSERT INTO cov_covenant_master VALUES ('m-dscr', 'Minimum DSCR', 'financial', 'DSCR >= 1.5');
 INSERT INTO cov_covenant_master VALUES ('m-np', 'Negative Pledge', 'non_financial', NULL);

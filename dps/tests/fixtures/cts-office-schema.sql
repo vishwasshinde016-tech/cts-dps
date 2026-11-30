@@ -1,5 +1,7 @@
 -- The CTS database cov_monitoring as in the office (MySQL 8.4, dump of 24 Nov 2026): structure only, no data,
 -- plus 2 synthetic rows. CI only: cts-integration/test/test-db-script.sh runs the DPS database script on it.
+-- cov_applied_covenant is the office RDS's of 30 Nov 2026 (SHOW CREATE TABLE): covenant_id, onboarding_status,
+-- effective_date, maturity_date (the office renamed covenant_master_id and status on 26 Nov 2026).
 
 /*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
 /*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
@@ -16,32 +18,32 @@
 CREATE TABLE `cov_applied_covenant` (
   `id` varchar(36) NOT NULL,
   `cp_id` varchar(64) NOT NULL,
-  `covenant_master_id` varchar(36) NOT NULL,
+  `covenant_id` varchar(36) NOT NULL,
   `frequency` varchar(16) NOT NULL,
   `cron_expression` varchar(64) DEFAULT NULL,
   `start_date` date NOT NULL,
   `end_date` date DEFAULT NULL,
-  `status` varchar(16) NOT NULL,
+  `onboarding_status` varchar(16) NOT NULL,
   `snapshot_json` varchar(4000) NOT NULL,
   `condition_expression` varchar(2000) DEFAULT NULL,
   `condition_type` varchar(16) DEFAULT NULL,
   `classification` varchar(16) DEFAULT NULL,
   `threshold_source` varchar(16) NOT NULL,
+  `effective_date` datetime NOT NULL,
+  `maturity_date` datetime NOT NULL,
   `created_date` datetime NOT NULL,
   `created_by` varchar(50) NOT NULL,
   `modified_date` datetime NOT NULL,
   `modified_by` varchar(50) NOT NULL,
   `version` varchar(36) NOT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_applied_per_cp` (`cp_id`,`covenant_master_id`),
-  KEY `fk_applied_covenant_master` (`covenant_master_id`),
+  UNIQUE KEY `uk_applied_per_cp` (`cp_id`,`covenant_id`),
+  KEY `fk_applied_covenant_master` (`covenant_id`),
   KEY `ix_applied_cp` (`cp_id`),
-  KEY `ix_applied_status` (`status`),
-  CONSTRAINT `fk_applied_covenant_master` FOREIGN KEY (`covenant_master_id`) REFERENCES `cov_covenant_master` (`id`),
-  CONSTRAINT `ck_applied_classification` CHECK ((`classification` in (_utf8mb4'external',_utf8mb4'internal'))),
+  KEY `ix_applied_status` (`onboarding_status`),
   CONSTRAINT `ck_applied_condition_type` CHECK ((`condition_type` in (_utf8mb4'precedent',_utf8mb4'subsequent'))),
   CONSTRAINT `ck_applied_frequency` CHECK ((`frequency` in (_utf8mb4'daily',_utf8mb4'weekly',_utf8mb4'monthly',_utf8mb4'quarterly',_utf8mb4'yearly',_utf8mb4'custom'))),
-  CONSTRAINT `ck_applied_status` CHECK ((`status` in (_utf8mb4'active',_utf8mb4'suspended',_utf8mb4'expired'))),
+  CONSTRAINT `ck_applied_status` CHECK ((`onboarding_status` in (_utf8mb4'active',_utf8mb4'suspended',_utf8mb4'expired'))),
   CONSTRAINT `ck_applied_threshold_source` CHECK ((`threshold_source` in (_utf8mb4'master',_utf8mb4'user',_utf8mb4'ml')))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -819,7 +821,8 @@ CREATE TABLE `qrtz_triggers` (
 INSERT INTO cov_covenant_master (id, name, category, business_segments, default_frequency, is_custom, active,
     created_date, created_by, modified_date, modified_by, version)
 VALUES ('ci-master-dscr', 'Minimum DSCR', 'financial', '[]', 'quarterly', 0, 1, UTC_TIMESTAMP(), 'ci', UTC_TIMESTAMP(), 'ci', '0');
-INSERT INTO cov_applied_covenant (id, cp_id, covenant_master_id, frequency, start_date, status, snapshot_json,
-    condition_expression, threshold_source, created_date, created_by, modified_date, modified_by, version)
+INSERT INTO cov_applied_covenant (id, cp_id, covenant_id, frequency, start_date, onboarding_status, snapshot_json,
+    condition_expression, threshold_source, effective_date, maturity_date, created_date, created_by, modified_date,
+    modified_by, version)
 VALUES ('ci-applied-1', 'CP-CI', 'ci-master-dscr', 'quarterly', '2026-04-01', 'active', '{}', 'DSCR >= 1.2', 'master',
-    UTC_TIMESTAMP(), 'ci', UTC_TIMESTAMP(), 'ci', '0');
+    '2026-04-01', '2027-03-31', UTC_TIMESTAMP(), 'ci', UTC_TIMESTAMP(), 'ci', '0');

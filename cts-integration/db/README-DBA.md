@@ -11,25 +11,27 @@ no CTS column, constraint or row is changed or dropped. Run it once, before this
 
 ## What the script does
 
-1. **CTS issue C1:** the CTS code reads `covenant_id`, `onboarding_status`, `effective_date` and `maturity_date` on
-   `cov_applied_covenant`, but the database has `covenant_master_id` and `status` and no dates. The script adds the
-   4 columns, copies the data into them, and adds 2 triggers that keep old and new columns equal.
-2. **27 `dps_*` columns** (all NULL-able, so existing rows are untouched) on the 3 CTS tables DPS shares:
+It needs the CTS database as the office has it since 26 Nov 2026: `cov_applied_covenant` with `covenant_id`,
+`onboarding_status`, `effective_date` and `maturity_date` (the office renamed `covenant_master_id` and `status`). A
+check at the top stops the script, before any change, on an older database. `cov_applied_covenant` itself is not
+changed: DPS only reads it.
+
+1. **27 `dps_*` columns** (all NULL-able, so existing rows are untouched) on the 3 CTS tables DPS shares:
    * `cov_document_upload` (11): documents DPS reads; plus 1 index on `sha256`.
    * `cov_staging_value` (10): figures a person approved.
    * `cov_ops_audit` (6): DPS's audit rows and daily seals.
-3. **7 new tables:** `dps_job`, `dps_run`, `dps_document_cp_link`, `dps_event_feed`, `dps_review_decision`,
+2. **7 new tables:** `dps_job`, `dps_run`, `dps_document_cp_link`, `dps_event_feed`, `dps_review_decision`,
    `dps_trace`, `dps_control`.
-4. **3 rows:** 1 in `cov_data_source` and 2 in `cov_data_source_table`, all **inactive**. DPS's approved figures sit
+3. **3 rows:** 1 in `cov_data_source` and 2 in `cov_data_source_table`, all **inactive**. DPS's approved figures sit
    under them in `cov_staging_value`, so CTS's own ingestion never pulls them.
-5. **4 triggers** that make `cov_ops_audit` and `dps_review_decision` append-only. CTS only ever inserts audit rows.
-6. **The account `dps_app`**, the only login DPS uses:
+4. **4 triggers** that make `cov_ops_audit` and `dps_review_decision` append-only. CTS only ever inserts audit rows.
+5. **The account `dps_app`**, the only login DPS uses:
    * full rights on its 7 tables, `cov_document_upload` and `cov_staging_value`;
    * insert and read only on `cov_ops_audit`;
    * read only on `cov_applied_covenant`, `cov_covenant_master` and `cov_credit_proposal_cache`;
    * nothing else (no other table, no `cov_users`, no CREATE or DROP).
 
-Result: 39 tables become 46 (39 + 7).
+Result: 7 more tables (the office RDS of 30 Nov 2026: 45 tables become 52).
 
 ## What each DPS table holds
 
@@ -98,8 +100,7 @@ The last result sets of the script must show:
 |---|---|
 | dps tables | 7 |
 | dps columns on CTS tables | 27 |
-| applied covenants / C1 columns equal | the same number twice |
-| triggers | 6 |
+| triggers | 4 |
 | `SHOW GRANTS FOR 'dps_app'@'%'` | the grants listed above |
 
 ## If it fails
@@ -122,12 +123,14 @@ CTS keeps its own login, unchanged.
 
 ## How it was tested (29 and 30 Nov 2026)
 
-The tests ran on MySQL 8.4 loaded from the office dumps (`cov_monitoring` and `cov_users`), with binary logging on
+The tests ran on MySQL 8.4 loaded from the office dumps (`cov_monitoring` and `cov_users`, with `cov_applied_covenant`
+as the office RDS has it on 30 Nov 2026), with `lower_case_table_names=1` like the office server, binary logging on
 and no shortcut settings. All of these passed:
 
 * the stop checks, the update, a second run (stops, no change), every `dps_app` right and refusal;
-* the triggers: an update and a delete on `cov_ops_audit` and `dps_review_decision` are refused, even for root, and
-  the C1 columns stay equal whichever one is written;
+* the triggers: an update and a delete on `cov_ops_audit` and `dps_review_decision` are refused, even for root;
+* `cov_applied_covenant` is untouched (structure and data), and an older database (without `onboarding_status`)
+  stops the script before any change;
 * the rollback, also after a partial run, which gave back the office database exactly;
 * a run by an account without SUPER, which is the RDS case.
 
