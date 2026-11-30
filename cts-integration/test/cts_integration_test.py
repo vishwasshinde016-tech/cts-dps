@@ -303,7 +303,8 @@ def check_flow(env: Env, fl: dict) -> None:
         expect(len(res.get("amendmentChanges") or []) > 0, "amendment changes read", "none")
     if fl["purpose"] == "AMENDMENT":
         ctx = json.loads(env.q("SELECT request_json FROM dps_job WHERE id = %s", view["id"])[0][0]).get("context", {})
-        n = env.q("SELECT COUNT(*) FROM cov_applied_covenant WHERE cp_id = %s AND status = 'active'", fl["cp"])[0][0]
+        n = env.q("SELECT COUNT(*) FROM cov_applied_covenant WHERE cp_id = %s AND onboarding_status = 'active'",
+              fl["cp"])[0][0]
         expect(len(ctx.get("baseCovenants") or []) == n > 0,
                f"DPS read the CP's {n} active covenants from the CTS tables", f"{len(ctx.get('baseCovenants') or [])}")
     if fl["expect"] == "FINANCIAL_STATEMENT":

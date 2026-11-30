@@ -72,15 +72,22 @@ else
 fi
 qn -e "DROP USER IF EXISTS 'dps_dba_test'@'%'" >/dev/null
 
-echo "== 4. The real run (root)"
+echo "== 4. An older CTS database (cov_applied_covenant without onboarding_status) stops before any change"
+APPLIED="$(qn -e "SHOW CREATE TABLE cov_applied_covenant; CHECKSUM TABLE cov_applied_covenant;")"
+qn -e "ALTER TABLE cov_applied_covenant RENAME COLUMN onboarding_status TO status_old" >/dev/null
+out="$(run)"
+echo "$out" | grep -q "ERROR 1242" && ok "older database: stopped with ERROR 1242" || bad "older database did not stop: $out"
+qn -e "ALTER TABLE cov_applied_covenant RENAME COLUMN status_old TO onboarding_status" >/dev/null
+same "$(snap)" "$OFFICE" "older database: unchanged"
+
+echo "== 4b. The real run (root)"
 out="$(run)"
 echo "$out" | grep -q ERROR && bad "update failed: $(echo "$out" | grep ERROR)" || ok "update ran without an error"
 echo "$out" | grep -A1 -E "expect" | sed 's/^/     /'
 [ "$(qn -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='cov_monitoring' AND table_name LIKE 'dps\_%'")" = "7" ] \
   && ok "7 dps tables" || bad "dps table count"
-[ "$(qn -e "SELECT COUNT(*) FROM cov_applied_covenant WHERE NOT (covenant_id = covenant_master_id AND onboarding_status = status
-                AND effective_date = start_date AND maturity_date = COALESCE(end_date, start_date))")" = "0" ] \
-  && ok "C1: every applied covenant copied" || bad "C1 copy"
+same "$(qn -e "SHOW CREATE TABLE cov_applied_covenant; CHECKSUM TABLE cov_applied_covenant;")" "$APPLIED" \
+  "cov_applied_covenant untouched (structure and data)"
 UPDATED="$(snap)"
 
 echo "== 5. A second run stops before any change"
@@ -124,15 +131,6 @@ for t in cov_ops_audit dps_review_decision; do
   done
   same "$(qn -e "SELECT COUNT(*) FROM $t WHERE id = 'dps-trigger-test'")" "0" "$t: the test row was not kept"
 done
-row="$(qn -e "SELECT id FROM cov_applied_covenant LIMIT 1")"
-if [ -n "$row" ]; then
-  res="$(qn -e "START TRANSACTION;
-    UPDATE cov_applied_covenant SET status = IF(status = 'active', 'suspended', 'active') WHERE id = '$row';
-    SELECT status = onboarding_status FROM cov_applied_covenant WHERE id = '$row';
-    UPDATE cov_applied_covenant SET onboarding_status = IF(onboarding_status = 'active', 'suspended', 'active') WHERE id = '$row';
-    SELECT status = onboarding_status FROM cov_applied_covenant WHERE id = '$row'; ROLLBACK;" | tr -d '\n')"
-  same "$res" "11" "C1: status and onboarding_status stay equal, whichever is written"
-else ok "C1 sync (no applied covenants to try)"; fi
 
 echo "== 8. Rollback refuses once DPS has processed a document"
 qn -e "INSERT INTO cov_document_upload (id, cp_id, document_version_id, file_name, content_type, file_size_bytes, sha256,

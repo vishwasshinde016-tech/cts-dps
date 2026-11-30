@@ -37,8 +37,8 @@ def base_covenants(db: Session, cp_id: str) -> list[dict] | None:
         SELECT ac.id AS applied_id, cm.name AS name, cm.category AS category,
                COALESCE(ac.condition_expression, cm.condition_expression) AS expression
           FROM cov_applied_covenant ac
-          JOIN cov_covenant_master cm ON cm.id = ac.covenant_master_id
-         WHERE ac.cp_id = :cp AND ac.status = 'active'
+          JOIN cov_covenant_master cm ON cm.id = ac.covenant_id
+         WHERE ac.cp_id = :cp AND ac.onboarding_status = 'active'
          ORDER BY ac.id""", cp=cp_id)
     if not rows:
         return None
