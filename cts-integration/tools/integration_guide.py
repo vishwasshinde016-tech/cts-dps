@@ -170,6 +170,7 @@ def build() -> None:
           Spacer(1, 6 * mm),
           table([["Section", "What it answers"],
                  ["1  The integration in one page", "Why one API, and why the screens use CTS endpoints"],
+                 ["   Questions and rules", "How many APIs, what is already built, 10 rules: do this, never that"],
                  ["2  The one API: request", "Every header and every field CTS sends"],
                  ["3  The one API: response", "What DPS answers at once, and the errors"],
                  ["4  The answer back (callback)", "What DPS sends to CTS when the document is read, every field"],
@@ -215,6 +216,31 @@ def build() -> None:
               (1, 2, "202", "answer"),
               (0, 1, "GET .../dps-documents/{jobId} (every few seconds)", "call"),
               (1, 0, "200 { state: needs_review, result: {...} }", "answer")]),
+          PageBreak()]
+
+    # 1b questions and rules
+    s += [p("Before you start: questions and rules", H1),
+          table([["Question", "Answer"],
+                 ["How many DPS APIs does CTS call?", "<b>ONE</b>: POST /dps/v1/documents. Nothing else."],
+                 ["What is /api/v1/dps/callbacks then?", "It is on <b>CTS</b>, not on DPS. CTS never calls it: <b>DPS</b> calls it, once, to give back the answer of the one API. CTS only receives it (DpsCallbackController, already written)."],
+                 ["What are the 3 .../dps-documents endpoints?", "CTS's own backend endpoints for CTS's own screens (DpsDocumentController, already written). They are not DPS APIs. The browser uses them because it must never call DPS."],
+                 ["So what do I have to build?", "Nothing new for the one API: the 8 backend classes, the 3 endpoints, the callback and the screens are already written and tested (private repo cts-with-dps, or COPILOT-PROMPT.md for the office copy). You set the settings (section 8) and run the test."],
+                 ["Where does the screen get the result?", "From CTS's GET endpoints (section 6), which read DPS's tables in the one database. Not from DPS, and not from the callback body."],
+                 ["What is still to build later?", "The amendment screen (7.4) and the screen that approves a statement's figures (7.5)."]],
+                [0.32, 0.68]),
+          p("Rules: do this, never that", H2),
+          table([["#", "Do", "Never", "Why"],
+                 ["1", "Call DPS only from covenant-service (DpsClient)", "call DPS from the browser / React", "the DPS token would be in the browser; DPS is on the internal network"],
+                 ["2", "Send a new Idempotency-Key for each upload (cts-&lt;uuid&gt;), and the same key when you retry that same upload", "reuse a key for another file or another CP", "a key used for a different request gives 409 IDEMPOTENCY_KEY_REUSED; the same key on a retry returns the same job"],
+                 ["3", "Send purpose, and documentType only from the lists in section 2 (or leave it empty)", "invent a documentType, or send AMENDMENT with purpose ONBOARDING", "400 INVALID_INPUT"],
+                 ["4", "Treat the 202 as \"received\": show state sent and ask the CTS GET endpoint every few seconds", "wait for the result in the upload call, or expect the result in the 202", "reading takes about a minute; the 202 comes at once"],
+                 ["5", "Let DPS call covenant-service directly for the callback (DPS_CORE_BASE_URL = covenant-service:9310)", "point the callback at the gateway", "the gateway asks for a user login, which DPS does not have"],
+                 ["6", "Check X-DPS-Signature on every callback; DPS_CALLBACK_SECRET = DPS's DPS_EVENTS_PUSH_SECRET", "accept a callback without checking the signature", "anyone could post a fake result"],
+                 ["7", "Read results through the CTS GET endpoints (they read DPS's tables)", "copy DPS's result into CTS tables, or write to dps_* tables", "one copy only; DPS owns its tables"],
+                 ["8", "Show warnings (TYPE_MISMATCH, CURRENCY_DIFFERS ...) and needsReview to the person", "apply a covenant or a figure without a person confirming", "every result waits for a person (ASSISTED)"],
+                 ["9", "Use the existing \"Confirm and apply\" to apply covenants", "add a DPS call to apply covenants", "DPS never writes CTS's covenants"],
+                 ["10", "Let the DBA run db/cts-db-update.sql once, before DPS_ENABLED=true", "add the script to Flyway, or change the dps_* tables by hand", "the script has checks, a rollback and a test; ddl-auto validate needs it"]],
+                [0.05, 0.33, 0.29, 0.33]),
           PageBreak()]
 
     # 2 request
